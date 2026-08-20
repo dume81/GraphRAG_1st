@@ -1,0 +1,40 @@
+# GraphRAG_1st — 지식 그래프 3D 시각화
+
+지식 그래프(JSON / Neo4j)를 브라우저에서 **3D로 탐색·시각화**하는 웹 앱입니다. `react-force-graph-3d` 기반으로 18종의 시각화 스타일(DAG 트리 배치, 블룸, 자동 궤도 회전, 탐색 확장/접기 등), 유형·속성 하이라이트, 관계 필터, 전체 화면을 제공합니다.
+
+## 빠른 시작
+
+요구 사항: [Node.js](https://nodejs.org) 20.19+ (LTS 권장)
+
+```bash
+git clone https://github.com/dume81/GraphRAG_1st.git
+cd GraphRAG_1st/visualization-3d
+npm install
+npm run dev:full
+```
+
+브라우저에서 `http://localhost:5173` 접속 → **JSON 파일** 탭에 저장소 루트의 샘플 데이터 `KG_Demon Slayer_Draft_01.json`을 드래그 앤드 드롭하면 바로 3D 그래프가 나타납니다.
+
+## 데이터 넣는 3가지 방법
+
+1. **JSON 붙여넣기** — `{ "nodes": [...], "relationships": [...] }` 형식 텍스트
+2. **JSON 파일** — 파일 선택 또는 드래그 앤드 드롭 (샘플: `KG_Demon Slayer_Draft_01.json`)
+3. **Neo4j** — 선택 사항. 서버 전용 환경 변수 설정 필요 ([visualization-3d/README.md](visualization-3d/README.md)의 "Neo4j 설정" 참고)
+
+## 저장소 구성
+
+```
+visualization-3d/              앱 본체 (Vite + React + react-force-graph-3d)
+KG_Demon Slayer_Draft_01.json  샘플 지식 그래프 데이터 (귀멸의 칼날)
+```
+
+앱의 상세 문서 — 데이터 스키마, 시각화 스타일 18종, Neo4j 보안 경계, Vercel 배포 방법 — 는 [visualization-3d/README.md](visualization-3d/README.md)에 있습니다.
+
+## 검증
+
+```bash
+cd visualization-3d
+npm run test   # Vitest 단위 테스트
+npm run lint
+npm run build
+```
