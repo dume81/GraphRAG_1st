@@ -1,0 +1,19 @@
+{
+  "name": "@bibliomind/pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.js"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@bibliomind/shared": "*",
+    "neo4j-driver": "^5.28.0"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.0"
+  }
+}

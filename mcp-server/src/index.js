@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+// BiblioMind MCP 서버 — stdio 엔트리포인트 (TECH-SPEC §4).
+// 규칙: stdout은 MCP JSON-RPC 전용이다. 모든 진단·로그는 stderr(console.error)로만 —
+// stdout 오염 시 클라이언트 연결이 조용히 깨진다 (§1.13-3).
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { loadEnv } from '@bibliomind/shared/env';
+import { registerKgStatus } from './tools/kgStatus.js';
+
+// stdout 오염 방어선 — 실수로 남은 console.log도 stderr로 우회한다.
+console.log = (...args) => console.error(...args);
+console.info = (...args) => console.error(...args);
+
+process.on('uncaughtException', (err) => {
+  console.error('[bibliomind] uncaughtException:', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[bibliomind] unhandledRejection:', reason);
+});
+
+// .env 로드 — cwd가 아니라 저장소 루트 기준(§1.10). 값이 비어도 서버는 정상 기동하고,
+// 각 도구가 실패 요약으로 안내한다(스캐폴딩 단계에서 Inspector 검증이 가능해야 함).
+loadEnv();
+
+const server = new McpServer({ name: 'bibliomind-mcp-server', version: '0.1.0' });
+registerKgStatus(server);
+// 이후 슬라이스에서 도구별 register*를 여기에 추가한다 (한 파일 = 한 도구 도메인).
+
+async function main() {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error('[bibliomind] MCP server ready (stdio)');
+}
+
+main().catch((err) => {
+  console.error('[bibliomind] fatal:', err);
+  process.exit(1);
+});
