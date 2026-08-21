@@ -125,13 +125,14 @@ export function registerKgCite(server) {
       if (overcite) lines.push('과잉 인용 의심 — 1층의 절반 이상을 인용해 2층의 변별력이 낮습니다.');
       if (!isCurrent) lines.push('이미 새 검색으로 대체됨 — 검증만 수행하고 화면 푸시는 생략했습니다.');
       if (viewer?.note) lines.push(viewer.note);
+      lines.push('이 검증 요약은 질문에 대한 답변 본문 뒤에 덧붙이세요 — 요약만 단독 전달하는 것은 미완성 답변입니다.');
 
       return toolContent(
         buildSummary({
           tool: 'kg_cite',
           status: verdict.dropped.length > 0 && verdict.accepted === 0 ? '부분 성공' : '성공',
           lines,
-          next: '3D 화면에서 강조 경로가 원문과 맞는지 확인 (의미 검수)',
+          next: '답변 본문 + 검증 요약을 함께 전달하고, 3D 화면에서 강조 경로가 원문과 맞는지 확인 (의미 검수)',
         }),
         data,
       );
