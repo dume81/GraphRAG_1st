@@ -125,7 +125,9 @@ export function registerKgCite(server) {
       if (overcite) lines.push('과잉 인용 의심 — 1층의 절반 이상을 인용해 2층의 변별력이 낮습니다.');
       if (!isCurrent) lines.push('이미 새 검색으로 대체됨 — 검증만 수행하고 화면 푸시는 생략했습니다.');
       if (viewer?.note) lines.push(viewer.note);
-      lines.push('이 검증 요약은 질문에 대한 답변 본문 뒤에 덧붙이세요 — 요약만 단독 전달하는 것은 미완성 답변입니다.');
+      lines.push(verdict.accepted > 0
+        ? '그래프 근거 답변입니다 — 답변 맨 앞에 [비블리오마인드 답변]을 표기하고, 이 검증 요약을 답변 본문 뒤에 덧붙이세요(요약만 단독 전달 금지).'
+        : '검증 통과 인용이 없습니다 — [비블리오마인드 답변] 표기 없이 답하고, 그래프 밖 일반 지식임을 밝힌 뒤 이 요약을 덧붙이세요.');
 
       return toolContent(
         buildSummary({

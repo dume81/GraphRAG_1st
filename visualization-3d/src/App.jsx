@@ -193,11 +193,8 @@ function KnowledgeGraph() {
       <div className="container mx-auto py-8 space-y-8 px-4">
         <div className="text-center">
           <h1 className="text-4xl font-bold tracking-tight bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">
-            지식 그래프 시각화
+            비블리오마인드
           </h1>
-          <p className="text-slate-300 mt-3 text-lg">
-            JSON 기반 지식 그래프를 로드하고 탐색하세요
-          </p>
         </div>
 
         <DataSourceCard loader={loader} />
