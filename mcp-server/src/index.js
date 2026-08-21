@@ -6,6 +6,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { loadEnv } from '@bibliomind/shared/env';
 import { registerKgStatus } from './tools/kgStatus.js';
+import { registerKgSearch } from './tools/kgSearch.js';
+import { registerKgCite } from './tools/kgCite.js';
+import { registerHighlightClear } from './tools/highlightClear.js';
 
 // stdout 오염 방어선 — 실수로 남은 console.log도 stderr로 우회한다.
 console.log = (...args) => console.error(...args);
@@ -24,7 +27,10 @@ loadEnv();
 
 const server = new McpServer({ name: 'bibliomind-mcp-server', version: '0.1.0' });
 registerKgStatus(server);
-// 이후 슬라이스에서 도구별 register*를 여기에 추가한다 (한 파일 = 한 도구 도메인).
+registerKgSearch(server);
+registerKgCite(server);
+registerHighlightClear(server);
+// 나머지 11종 도구는 파이프라인 슬라이스에서 추가한다 (한 파일 = 한 도구 도메인).
 
 async function main() {
   const transport = new StdioServerTransport();

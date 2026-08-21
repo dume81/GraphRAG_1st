@@ -2,19 +2,9 @@
 // 스캐폴딩 스텁: 도구 표면(이름·설명·어노테이션·요약 형식)만 정본대로 갖추고,
 // 실제 상태 수집은 슬라이스 0.5 이후 구현한다.
 
-/**
- * §4.1 공통 요약 형식 빌더 — 도구가 늘어나면 tools/_summary.js로 승격한다.
- * @param {{ tool: string, status: '성공'|'부분 성공'|'실패', lines?: string[], next?: string }} p
- * @returns {string}
- */
-export function buildSummary({ tool, status, lines = [], next }) {
-  return [
-    `[bibliomind] ${tool} 결과 — 상태: ${status}`,
-    ...lines,
-    next ? `다음 행동: ${next}` : null,
-    '위 요약을 사용자에게 그대로 전달하세요.',
-  ].filter(Boolean).join('\n');
-}
+import { buildSummary } from './_summary.js';
+
+export { buildSummary }; // 기존 테스트 호환 재-export (_summary.js가 정본)
 
 /**
  * @param {import('@modelcontextprotocol/sdk/server/mcp.js').McpServer} server
