@@ -8,6 +8,7 @@ import {
 import { makeNodeTooltip, makeLinkTooltip } from '../lib/renderData.js';
 import { getColorForNodeType } from '../lib/colors.js';
 import { resolveStyleProps } from '../lib/vizStyles.js';
+import { nodeHighlightState, linkHighlightState, brightenColor } from '../lib/queryHighlight.js';
 import { createPinTracker } from '../lib/pinTracker.js';
 import { computeDagDepths, computeExpandedSubset, findHighestDegreeNodeId } from '../lib/graphShape.js';
 import { forceCollide } from 'd3-force-3d';
@@ -28,6 +29,8 @@ const DIMMED_LINK_COLOR = 'rgba(71, 85, 105, 0.15)';
 const HIGHLIGHT_COLOR = '#facc15';
 // 이웃 하이라이트 스타일에서 호버 인접 관계에 쓰는 색 (선택 강조 노랑과 구분)
 const HOVER_LINK_COLOR = '#fb923c';
+// 쿼리 하이라이트 1층 관계 색 (§7.4 "은은한 강조" — 기본 회색보다 밝게)
+const QUERY_L1_LINK_COLOR = 'rgba(226, 232, 240, 0.85)';
 
 function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (c) => ({
@@ -72,7 +75,7 @@ function getShapeGeometryForLabel(label) {
 export const Graph3D = forwardRef(function Graph3D(
   {
     data, graphKey, width, height,
-    selectedNodeType, propertyHighlight, selection, onSelectionChange, searchTerm,
+    selectedNodeType, propertyHighlight, selection, onSelectionChange, queryHighlight, searchTerm,
     vizStyle, reducedMotion = false, dagOrientation,
     orbitPlaying = true, onOrbitInterrupted,
     multiSelectedIds, onMultiSelectedChange,
@@ -159,6 +162,18 @@ export const Graph3D = forwardRef(function Graph3D(
     () => resolveStyleProps(vizStyle, { reducedMotion, nodeCount, linkCount, dagOrientation }),
     [vizStyle, reducedMotion, nodeCount, linkCount, dagOrientation],
   );
+
+  // 쿼리 하이라이트 파티클 (§7.4): 2층 관계에만 방향 이동 파티클 — per-link accessor.
+  // styleProps 뒤에 전개해 어떤 스타일 위에도 오버라이드된다. 사용 키 3종은 모두
+  // base JSX에 기본값이 있어 하이라이트 해제 시 원복된다 (파일 말미 주석 참조).
+  const queryParticleProps = useMemo(() => {
+    if (!queryHighlight?.active) return {};
+    return {
+      linkDirectionalParticles: (link) => (linkHighlightState(queryHighlight, link.id) === 'layer2' ? 2 : 0),
+      linkDirectionalParticleWidth: 1.6,
+      linkDirectionalParticleSpeed: reducedMotion ? 0.002 : 0.006,
+    };
+  }, [queryHighlight, reducedMotion]);
 
   // setup에 넘길 최신 컨텍스트. 부수효과 재실행 조건과 분리하기 위해 ref로 전달한다.
   const styleCtxRef = useRef({ reducedMotion, nodeCount, linkCount });
@@ -365,6 +380,10 @@ export const Graph3D = forwardRef(function Graph3D(
     return nodeId === hoveredNodeId || hoverInfo.nodes.has(nodeId);
   }, [hoverInfo, hoveredNodeId]);
 
+  // 쿼리 하이라이트(3상태 오버라이드 — §7.4·§7.5): 활성이면 호버·유형/속성·검색보다
+  // 우선하고, 클릭 선택·다중 선택만 그 위에서 동작한다.
+  const queryActive = Boolean(queryHighlight?.active);
+
   // Property/Value 하이라이트: 값까지 선택된 경우에만 활성으로 취급한다.
   const propertyHighlightActive = Boolean(propertyHighlight?.property && propertyHighlight?.value);
 
@@ -399,10 +418,21 @@ export const Graph3D = forwardRef(function Graph3D(
     return false;
   }, [selectedNodeType, propertyHighlightActive, matchesPropertyHighlight, searchMatchIds, hoverInfo, isHoverAdjacentNode]);
 
+  // 쿼리 하이라이트의 노드 강조색 (§7.4 — 2층 하이라이트 색 / 1층 원색+밝기 상향).
+  // 'out'·비활성은 null — 각 렌더 스타일의 dim 문법에 맡긴다 (겹침 레이어 공용).
+  const queryEmphasisColor = useCallback((node) => {
+    if (!queryActive) return null;
+    const state = nodeHighlightState(queryHighlight, node.id);
+    if (state === 'layer2') return HIGHLIGHT_COLOR;
+    if (state === 'layer1') return brightenColor(node.color);
+    return null;
+  }, [queryActive, queryHighlight]);
+
   const nodeColor = useCallback((node) => {
     if (multiSelectedIds?.has(node.id)) return HIGHLIGHT_COLOR;
+    if (queryActive) return queryEmphasisColor(node) || DIMMED_NODE_COLOR;
     return isNodeDimmed(node) && !isNodeEmphasized(node) ? DIMMED_NODE_COLOR : node.color;
-  }, [multiSelectedIds, isNodeDimmed, isNodeEmphasized]);
+  }, [multiSelectedIds, queryActive, queryEmphasisColor, isNodeDimmed, isNodeEmphasized]);
 
   const nodeVal = useCallback((node) => {
     const selected = selection?.kind === 'node' && selection.id === node.id;
@@ -414,27 +444,34 @@ export const Graph3D = forwardRef(function Graph3D(
     return selected ? 4 : 1.5;
   }, [selection, dagDepths]);
 
+  // 겹침 레이어(§7.1)가 텍스트·도형 노드 스타일에도 적용되도록 dim 판정을 공유한다.
+  const isNodeDimmedForObject = useCallback((node) => {
+    if (queryActive) return nodeHighlightState(queryHighlight, node.id) === 'out';
+    return isNodeDimmed(node) && !isNodeEmphasized(node);
+  }, [queryActive, queryHighlight, isNodeDimmed, isNodeEmphasized]);
+
   // 텍스트 노드 스타일 (참조: example/text-nodes)
   const textNodeThreeObject = useCallback((node) => {
     const sprite = new SpriteText(node.name);
     sprite.material.depthWrite = false;
     sprite.fontSize = SPRITE_TEXT_FONT_SIZE;
-    const dimmed = isNodeDimmed(node) && !isNodeEmphasized(node);
-    sprite.color = dimmed ? 'rgba(100, 116, 139, 0.4)' : node.color;
+    sprite.color = queryEmphasisColor(node)
+      || (isNodeDimmedForObject(node) ? 'rgba(100, 116, 139, 0.4)' : node.color);
     sprite.textHeight = 6;
     return sprite;
-  }, [isNodeDimmed, isNodeEmphasized]);
+  }, [queryEmphasisColor, isNodeDimmedForObject]);
 
   // 유형별 도형 스타일
   const shapeNodeThreeObject = useCallback((node) => {
-    const dimmed = isNodeDimmed(node) && !isNodeEmphasized(node);
     const material = new MeshLambertMaterial({
-      color: multiSelectedIds?.has(node.id) ? HIGHLIGHT_COLOR : node.color,
+      color: multiSelectedIds?.has(node.id)
+        ? HIGHLIGHT_COLOR
+        : queryEmphasisColor(node) || node.color,
       transparent: true,
-      opacity: dimmed ? 0.2 : 0.9,
+      opacity: isNodeDimmedForObject(node) ? 0.2 : 0.9,
     });
     return new Mesh(getShapeGeometryForLabel(node.label), material);
-  }, [isNodeDimmed, isNodeEmphasized, multiSelectedIds]);
+  }, [multiSelectedIds, queryEmphasisColor, isNodeDimmedForObject]);
 
   // 기본 라벨 스프라이트: 호버 상태에 의존하지 않는다 (호버마다 오브젝트 재생성 방지).
   const labelNodeThreeObject = useCallback((node) => {
@@ -460,6 +497,14 @@ export const Graph3D = forwardRef(function Graph3D(
 
   const linkColor = useCallback((link) => {
     if (selection?.kind === 'link' && selection.id === link.id) return HIGHLIGHT_COLOR;
+    if (queryActive) {
+      const state = linkHighlightState(queryHighlight, link.id);
+      if (state === 'layer2') return HIGHLIGHT_COLOR;
+      if (state === 'layer1') {
+        return flags.linkColorByType ? brightenColor(getColorForNodeType(link.type)) : QUERY_L1_LINK_COLOR;
+      }
+      return DIMMED_LINK_COLOR;
+    }
     if (hoverInfo?.links.has(link.id)) return HOVER_LINK_COLOR;
     const anyEmphasisActive = hoverInfo || selectedNodeType || propertyHighlightActive || searchMatchIds;
     if (flags.linkColorByType) {
@@ -478,13 +523,14 @@ export const Graph3D = forwardRef(function Graph3D(
       return emphasized ? DEFAULT_LINK_COLOR : DIMMED_LINK_COLOR;
     }
     return DEFAULT_LINK_COLOR;
-  }, [selection, hoverInfo, flags.linkColorByType, selectedNodeType, propertyHighlightActive, searchMatchIds, nodeById, isNodeEmphasized]);
+  }, [selection, queryActive, queryHighlight, hoverInfo, flags.linkColorByType, selectedNodeType, propertyHighlightActive, searchMatchIds, nodeById, isNodeEmphasized]);
 
   const linkWidth = useCallback((link) => {
     if (selection?.kind === 'link' && selection.id === link.id) return 3;
-    if (hoverInfo?.links.has(link.id)) return 2.5;
+    // §7.5: 쿼리 하이라이트 활성 중 호버 이웃 강조는 그 아래 — 굵기도 차단한다.
+    if (!queryActive && hoverInfo?.links.has(link.id)) return 2.5;
     return 1;
-  }, [selection, hoverInfo]);
+  }, [selection, queryActive, hoverInfo]);
 
   const linkThreeObject = useCallback((link) => {
     if (flags.suppressLabels) return undefined;
@@ -643,6 +689,7 @@ export const Graph3D = forwardRef(function Graph3D(
         }
       }}
       {...styleProps}
+      {...queryParticleProps}
     />
   );
 });

@@ -88,7 +88,11 @@ export function Neo4jInput({ onLoad, isLoading }) {
 
       const normalized = normalizeCanonicalGraph({ nodes: body.nodes, relationships: body.relationships });
       if (!normalized.ok) return normalized;
-      return { ...normalized, extraMeta: { truncated: Boolean(body.meta?.truncated) } };
+      // query 보관: graph.refresh 자동 재조회가 이 preset·limit을 그대로 재사용한다 (§7.7).
+      return {
+        ...normalized,
+        extraMeta: { truncated: Boolean(body.meta?.truncated), query: { presetId, nodeLimit, relationshipLimit } },
+      };
     });
   };
 

@@ -2,8 +2,10 @@ import { useMemo } from 'react';
 import { Button, Card } from './ui.jsx';
 import { getColorForNodeType } from '../lib/colors.js';
 import { collectNodePropertyOptions } from '../lib/filters.js';
+import { citationPhrase, coverageNotice } from '../lib/queryHighlight.js';
 
 // 하이라이트 카드 (이슈 2 재설계 — 사용자 제공 레퍼런스 UI 기준):
+// - 쿼리 하이라이트 상태 (TECH-SPEC §7.6): 질문·citation 문구·N/M·truncated·결과 없음
 // - 노드 유형 칩: 색상 점 + 유형명 + (개수), 클릭으로 유형 하이라이트
 // - Property/Value 선택: 노드 속성 값 기준 하이라이트
 // - 초기화: 유형·속성 하이라이트 모두 해제
@@ -16,6 +18,8 @@ export function HighlightPanel({
   propertyHighlight,
   onPropertyHighlightChange,
   onReset,
+  queryHighlight,
+  filterActive,
 }) {
   const nodeTypes = useMemo(() => {
     const types = new Map();
@@ -57,8 +61,31 @@ export function HighlightPanel({
 
   const selectClass = 'w-full h-9 px-2 bg-slate-950/50 border border-slate-700 rounded-lg text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-40';
 
+  const coverage = coverageNotice(queryHighlight, filterActive);
+
   return (
     <Card className="p-4">
+      {/* 쿼리 하이라이트 상태 (§7.6) — 챗 질문의 검색 결과가 표시 중일 때만 */}
+      {queryHighlight && (
+        <div className="mb-4 p-3 bg-slate-950/50 border border-blue-900/60 rounded-lg space-y-1.5">
+          <div className="text-xs font-semibold text-blue-300">검색 하이라이트</div>
+          {queryHighlight.question && (
+            <p className="text-sm text-slate-200 break-all">“{queryHighlight.question}”</p>
+          )}
+          {queryHighlight.emptyResult ? (
+            <p className="text-sm text-yellow-200">검색 결과 없음</p>
+          ) : (
+            <>
+              <p className="text-xs text-slate-300">{citationPhrase(queryHighlight.citation)}</p>
+              {coverage && <p className="text-xs text-yellow-200">{coverage}</p>}
+              {queryHighlight.truncated && (
+                <p className="text-xs text-yellow-200">검색 결과가 상한에서 절단됨 — 더 좁은 질문 권장</p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-lg font-semibold text-slate-200">하이라이트</h3>
         <Button onClick={onReset} variant="outline" size="sm" className="flex items-center gap-2">

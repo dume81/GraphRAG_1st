@@ -79,6 +79,7 @@ export function GraphCard({
   propertyHighlight,
   selection,
   onSelectionChange,
+  queryHighlight,
   isLoading,
 }) {
   const wrapperRef = useRef(null);
@@ -181,6 +182,7 @@ export function GraphCard({
               propertyHighlight={propertyHighlight}
               selection={selection}
               onSelectionChange={onSelectionChange}
+              queryHighlight={queryHighlight}
               searchTerm={searchTerm}
               vizStyle={vizStyle}
               reducedMotion={reducedMotion}

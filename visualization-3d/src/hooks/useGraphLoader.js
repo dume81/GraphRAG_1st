@@ -22,9 +22,11 @@ export function useGraphLoader() {
   }, []);
 
   /**
-   * @param {string} source 'paste' | 'file' | 'neo4j'
+   * @param {string} source 'paste' | 'file' | 'neo4j' | 'push'
    * @param {() => Promise<{ok: true, graph, warnings?, extraMeta?} | {ok: false, errors}>} task
-   * @returns {Promise<boolean>} 이 요청이 그래프를 교체했으면 true
+   * @returns {Promise<'replaced' | 'superseded' | 'cancelled' | 'failed'>}
+   *   'replaced'만 그래프 교체 성공. 'superseded'(더 새 요청에 추월됨)·'cancelled'는
+   *   실패가 아니다 — 호출자가 실패 안내를 띄울 때 'failed'만 대상으로 삼는다.
    */
   const load = useCallback(async (source, task) => {
     const requestId = ++requestIdRef.current;
@@ -39,15 +41,14 @@ export function useGraphLoader() {
     }
 
     // 늦게 도착한 이전 요청은 무시한다 — 최신 요청만 그래프·오류·로딩 상태를 결정한다.
-    if (requestId !== requestIdRef.current) return false;
+    if (requestId !== requestIdRef.current) return 'superseded';
     setLoadingSource(null);
 
     if (!result.ok) {
       // 취소는 오류로 표시하지 않는다.
-      if (!result.cancelled) {
-        setSourceErrors((prev) => ({ ...prev, [source]: result.errors }));
-      }
-      return false;
+      if (result.cancelled) return 'cancelled';
+      setSourceErrors((prev) => ({ ...prev, [source]: result.errors }));
+      return 'failed';
     }
 
     // 검증을 통과한 결과만 원자적으로 교체한다.
@@ -61,7 +62,7 @@ export function useGraphLoader() {
         ...(result.extraMeta || {}),
       },
     });
-    return true;
+    return 'replaced';
   }, [clearSourceError]);
 
   return { current, loadingSource, sourceErrors, load, clearSourceError };

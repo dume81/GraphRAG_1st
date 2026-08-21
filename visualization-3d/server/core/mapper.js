@@ -2,14 +2,15 @@ import { propertiesToJsonSafe } from './neo4jValues.js';
 
 // Neo4j 노드/관계 → Canonical Graph 매핑.
 // - deprecated된 identity/start/end 대신 elementId 계열만 사용한다.
-// - 다중 label은 첫 번째 label만 단일 label 필드로 사용한다 (정책은 README 참고).
+// - 다중 label은 시스템 라벨 RKEntity를 제외한 첫 번째 label을 단일 label 필드로
+//   사용한다 (TECH-SPEC §2.3.1 — 시스템 라벨이 화면 라벨로 잡히는 왜곡 방지).
 // - element ID로 중복 제거하고, 응답에 포함되지 않은 노드를 참조하는 관계는
 //   제외해 dangling relationship을 만들지 않는다.
 
 export function mapNode(node) {
   return {
     id: node.elementId,
-    label: (Array.isArray(node.labels) && node.labels.length > 0 && node.labels[0]) || 'Node',
+    label: (Array.isArray(node.labels) && node.labels.find((l) => l !== 'RKEntity')) || 'Node',
     properties: propertiesToJsonSafe(node.properties),
   };
 }
