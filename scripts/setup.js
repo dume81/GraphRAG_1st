@@ -110,10 +110,12 @@ for (const { step, ok, detail } of results) {
 }
 console.log('─'.repeat(72));
 console.log('\n[MCP 등록 — 1회성 사용자 액션]');
-console.log('Claude Code(권장): 저장소 루트에서 Claude Code를 열면 .mcp.json이 자동 안내됩니다.');
-console.log('  ※ 상위 폴더에서 열면 .mcp.json이 적용되지 않습니다 — 그 경우 아래 명령 사용:');
+console.log('Claude Code(권장 — 스파이크 표면): 저장소 루트에서 Claude Code를 열면 .mcp.json이 자동 안내됩니다.');
+console.log('  ※ 상위 폴더에서 열면 .mcp.json이 적용되지 않습니다 — 그 경우 아래 명령 사용(claude CLI 필요):');
 console.log(`  claude mcp add bibliomind -- node "${serverEntry}"`);
-console.log('\nCodex(ChatGPT 데스크탑·CLI 공용): %USERPROFILE%\\.codex\\config.toml 에 추가 후 재시작:');
+console.log('\nClaude Desktop(후순위 대안): %APPDATA%\\Claude\\claude_desktop_config.json 의 mcpServers에 추가 후 앱 재시작:');
+console.log('  "bibliomind": { "command": "node", "args": [' + JSON.stringify(serverEntry) + '] }');
+console.log('\nCodex(데스크탑 앱·CLI 공용): %USERPROFILE%\\.codex\\config.toml 에 추가 후 재시작:');
 console.log('  [mcp_servers.bibliomind]');
 console.log('  command = "node"');
 console.log(`  args = ['${serverEntry}']`);
