@@ -13,6 +13,12 @@ import { createPinTracker } from '../lib/pinTracker.js';
 import { computeDagDepths, computeExpandedSubset, findHighestDegreeNodeId } from '../lib/graphShape.js';
 import { forceCollide } from 'd3-force-3d';
 
+// 물리 엔진 정지 기준은 벽시계가 아니라 tick 수여야 한다: 기본값(cooldownTime 15s)은
+// 백그라운드 탭에서 rAF가 멈춘 동안에도 수명이 소진되어, 탭 복귀 첫 프레임에 tick 0회로
+// 엔진이 즉시 종료된다(밀집 동결 + 밀착 zoomToFit → 라벨 과대). d3AlphaDecay 기본값은
+// 정확히 300 tick에 d3 표준 수렴(alpha 0.001)에 도달하므로 300이면 전경 동작이 동일하다.
+export const SIMULATION_COOLDOWN_TICKS = 300;
+
 // 라벨 LOD 기준: 소규모 그래프는 이름·관계 type을 기본 표시하고,
 // 대규모 그래프는 선택·검색·강조된 항목 중심으로만 라벨을 표시한다.
 export const NODE_LABEL_LOD_THRESHOLD = 120;
@@ -673,6 +679,8 @@ export const Graph3D = forwardRef(function Graph3D(
       dagLevelDistance={undefined}
       onDagError={undefined}
       d3VelocityDecay={0.4}
+      cooldownTicks={SIMULATION_COOLDOWN_TICKS}
+      cooldownTime={Infinity}
       linkThreeObject={linkThreeObject}
       linkThreeObjectExtend={true}
       linkPositionUpdate={linkPositionUpdate}
