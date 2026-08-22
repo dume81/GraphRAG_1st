@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { dataPaths } from '@bibliomind/shared/paths';
 import { buildSummary, toolContent } from './_summary.js';
 import { getReadSession, classifyNeo4jError } from '@bibliomind/shared/neo4jClient';
-import { runSearch, pickSummary, SEEDS_MIN_SCORE_RATIO, NODE_LIMIT_DEFAULT, NODE_LIMIT_MAX, HOPS_DEFAULT, HOPS_MAX } from '../lib/searchEngine.js';
+import { runSearch, nodeFacts, SEEDS_MIN_SCORE_RATIO, NODE_LIMIT_DEFAULT, NODE_LIMIT_MAX, HOPS_DEFAULT, HOPS_MAX } from '../lib/searchEngine.js';
 import { recordSearch } from '../lib/lastSearches.js';
 import { pushToHub } from '../vizClient.js';
 
@@ -165,11 +165,17 @@ export function registerKgSearch(server) {
         seeds: result.seeds,
         unmatched: result.unmatched,
         ...(result.seedFloorCuts.length > 0 ? { seedFloorCuts: result.seedFloorCuts } : {}),
-        nodes: result.nodes.map((n) => ({
-          a: n.a, name: n.name, label: n.label,
-          hop: n.priority === 0 ? 0 : n.priority === 1 ? 'path' : n.priority - 1,
-          summary: pickSummary(n.props),
-        })),
+        nodes: result.nodes.map((n) => {
+          const { facts, omitted } = nodeFacts(n.props);
+          return {
+            a: n.a, name: n.name, label: n.label,
+            hop: n.priority === 0 ? 0 : n.priority === 1 ? 'path' : n.priority - 1,
+            // `summary`(문자열 1개) → `props`(사실 속성 전부)로 교체(§4.3-12 v2.9).
+            // 옛 형식은 숫자 속성을 원천 배제해 "설립 연도가 없다"는 거짓 부재를 만들었다.
+            ...(Object.keys(facts).length > 0 ? { props: facts } : {}),
+            ...(omitted > 0 ? { propsOmitted: omitted } : {}),
+          };
+        }),
         relationships: result.rels.map((r) => {
           const fromAlias = result.nodes.find((n) => n.kgid === r.from)?.a ?? null;
           const toAlias = result.nodes.find((n) => n.kgid === r.to)?.a ?? null;

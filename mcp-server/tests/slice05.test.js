@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { verifyCitations } from '../src/tools/kgCite.js';
-import { assembleLayer1, assignAliases, pickSummary, escapeLucene } from '../src/lib/searchEngine.js';
+import { assembleLayer1, assignAliases, nodeFacts, escapeLucene } from '../src/lib/searchEngine.js';
 import { recordSearch, getSearch, latestSearch } from '../src/lib/lastSearches.js';
 import { pushToHub } from '../src/vizClient.js';
 
@@ -76,12 +76,59 @@ describe('assignAliases — n1…/r1… (§6.3 단계 4)', () => {
   });
 });
 
-describe('pickSummary — 대표 텍스트 선정 규칙(총감사 확정)', () => {
-  it('시스템 속성 제외, 문자열 중 최장값, 160자 절단', () => {
-    expect(pickSummary({ name: '탄지로', role: '주인공', description: '누이를 인간으로 되돌리려는 검사' }))
-      .toBe('누이를 인간으로 되돌리려는 검사');
-    expect(pickSummary({ name: '탄지로', kgid: 'x'.repeat(500), count: 3 })).toBeNull();
-    expect(pickSummary({ long: 'a'.repeat(500) })).toHaveLength(160);
+// 2026-08-23: `pickSummary`(문자열 최장값 1개)를 `nodeFacts`(사실 속성 전부)로 **대체**했다.
+// 옛 명제("문자열 중 최장값")는 시험을 통과했지만 **그 규칙 자체가 결함**이었다 —
+// 숫자 속성을 원천 배제해 `founded_year: 2016`이 챗에 도달하지 못했고, 답변이
+// "설립 연도는 그래프에 없다"는 거짓 부재를 냈다. 시험이 옳았는데 코드가 틀린 것이 아니라,
+// **시험이 지키고 있던 규칙이 틀렸다.**
+describe('nodeFacts — 사실 속성 전달 규칙 (§4.3-12 v2.9)', () => {
+  it('#1 **숫자 속성이 전달된다** — 옛 pickSummary가 원천 배제하던 것(거짓 부재 회귀)', () => {
+    const { facts } = nodeFacts({ name: '리디안솔루션(주)', founded_year: 2016, description: '설명' });
+    expect(facts.founded_year).toBe(2016);
+  });
+
+  it('#2 시스템 속성은 제외한다', () => {
+    const { facts } = nodeFacts({
+      name: '탄지로', kgid: 'n_x', name_key: '탄지로', reviewed_files: ['a'], input_files: ['b'], role: '주인공',
+    });
+    expect(Object.keys(facts)).toEqual(['role']);
+  });
+
+  it('#3 **속성을 하나만 고르지 않는다** — 여러 사실이 함께 간다', () => {
+    const { facts } = nodeFacts({ role: '주인공', description: '누이를 인간으로 되돌리려는 검사', age: 15 });
+    expect(Object.keys(facts).sort()).toEqual(['age', 'description', 'role']);
+  });
+
+  it('#4 배열은 쉼표로 이어 붙인다', () => {
+    const { facts } = nodeFacts({ services: ['컨설팅', '운영', '자문'] });
+    expect(facts.services).toBe('컨설팅, 운영, 자문');
+  });
+
+  it('#5 긴 값은 160자로 자른다 (경량화 계약 §6.3)', () => {
+    const { facts } = nodeFacts({ long: 'a'.repeat(500) });
+    expect(facts.long).toHaveLength(160);
+  });
+
+  it('#6 키 순서는 **호출마다 같다** — Neo4j는 속성 순서를 보장하지 않는다', () => {
+    const a = nodeFacts({ b: 1, a: 2, c: 3 });
+    const b = nodeFacts({ c: 3, a: 2, b: 1 });
+    expect(Object.keys(a.facts)).toEqual(Object.keys(b.facts));
+  });
+
+  it('#7 상한을 넘으면 **숨기지 않고 개수를 보고한다**', () => {
+    const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${String(i).padStart(2, '0')}`, i]));
+    const { facts, omitted } = nodeFacts(many, { maxProps: 24 });
+    expect(Object.keys(facts)).toHaveLength(24);
+    expect(omitted).toBe(6);
+  });
+
+  it('#8 사실 속성이 없으면 빈 객체 — 노드 이름만으로 충분한 경우', () => {
+    expect(nodeFacts({ name: '탄지로', kgid: 'n_x' })).toEqual({ facts: {}, omitted: 0 });
+    expect(nodeFacts(null)).toEqual({ facts: {}, omitted: 0 });
+  });
+
+  it('#9 불리언도 전달한다', () => {
+    expect(nodeFacts({ active: true }).facts.active).toBe(true);
   });
 });
 

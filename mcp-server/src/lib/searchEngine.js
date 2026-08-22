@@ -91,19 +91,51 @@ export function escapeLucene(term) {
   return term.replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, (m) => '\\' + m);
 }
 
+/** 노드 하나가 챗으로 내보낼 수 있는 속성 개수 상한 — 넘으면 **숨기지 않고 개수를 보고**한다. */
+export const FACT_MAX_PROPS = 24;
+
 /**
- * 대표 텍스트 요약 선정(총감사 확정 규칙): 시스템 속성 제외 문자열 속성 중 최장값 앞 160자.
+ * 노드의 사실 속성을 챗 페이로드로 만든다 (§4.3-12 v2.9).
+ *
+ * **왜 `pickSummary`를 대체했나 (2026-08-23 실측)**: 옛 규칙은 *"문자열 속성 중 최장값 1개"* 였다.
+ * 그 결과 회사 노드가 가진 속성 **17개 중 챗에 도달한 것은 `description` 하나**였고,
+ * `founded_year: 2016`은 **숫자라서 원천 배제**됐다. 그래서 답변이 *"설립 연도는 그래프에 없다"* 고
+ * 했다 — 도구가 주지 않은 것을 말할 수는 없으므로 **챗 입장에서는 정직한 보고**였다.
+ * 즉 *"노드가 된 사실은 보이고 속성으로 남은 사실은 안 보이는"* 상태였다.
+ *
+ * **경량화 계약(§6.3)과의 균형은 실측으로 정했다**: 138노드 전량 기준 5.9KB → 10.7KB(**1.8배**).
+ * 노드당 속성 수 중앙값이 1이라 대부분의 노드는 그대로이고, 정보가 실제로 몰린 소수 노드만 커진다.
+ *
  * @param {Record<string, unknown>} props
- * @returns {string | null}
+ * @param {{ maxValueChars?: number, maxProps?: number }} [options]
+ * @returns {{ facts: Record<string, string|number|boolean>, omitted: number }}
  */
-export function pickSummary(props) {
-  let best = null;
-  for (const [key, value] of Object.entries(props ?? {})) {
+export function nodeFacts(props, { maxValueChars = SUMMARY_MAX_CHARS, maxProps = FACT_MAX_PROPS } = {}) {
+  const clip = (text) => (text.length > maxValueChars ? text.slice(0, maxValueChars) : text);
+  const scalar = (value) => {
+    // 드라이버 설정에 따라 정수가 Integer 객체로 올 수 있다 — 그대로 두면 {low,high}로 직렬화된다.
+    if (neo4j.isInt(value)) return value.inSafeRange() ? value.toNumber() : value.toString();
+    if (typeof value === 'number' || typeof value === 'boolean') return value;
+    if (typeof value === 'string') return clip(value);
+    return null;
+  };
+
+  const entries = [];
+  // 키를 정렬해 **호출마다 같은 순서**가 나오게 한다 — Neo4j는 속성 순서를 보장하지 않는다.
+  for (const key of Object.keys(props ?? {}).sort()) {
     if (SYSTEM_PROPS.has(key)) continue;
-    if (typeof value !== 'string') continue;
-    if (best === null || value.length > best.length) best = value;
+    const raw = props[key];
+    if (Array.isArray(raw)) {
+      const joined = raw.map(scalar).filter((v) => v !== null).join(', ');
+      if (joined) entries.push([key, clip(joined)]);
+      continue;
+    }
+    const value = scalar(raw);
+    if (value !== null && value !== '') entries.push([key, value]);
   }
-  return best === null ? null : best.slice(0, SUMMARY_MAX_CHARS);
+
+  const kept = entries.slice(0, maxProps);
+  return { facts: Object.fromEntries(kept), omitted: entries.length - kept.length };
 }
 
 /**
