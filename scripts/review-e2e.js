@@ -49,6 +49,15 @@ fs.writeFileSync(path.join(ROOT, 'ledger.json'), JSON.stringify({
   version: 1, sources: { e2ekey: { kind: 'web', file: `${STEM}.md`, status: 'collected', reject_count: 0 } },
 }, null, 2), 'utf8');
 
+// ⚠️ **재빌드 안전핀 — 스크립트 전체에 미리 건다** (2026-08-23 실사고 수리).
+// 데이터 폴더는 격리했지만 **Neo4j 인스턴스는 하나뿐이라 공유된다.** 이 스크립트에는 재빌드를
+// 부르는 경로가 **둘** 있다: ①아래 "모든 도구 호출" 루프가 kg_rebuild를 부른다 ②승인분 반려가
+// §4.3-7 ②로 자동 재빌드를 부른다. 처음엔 ②만 막았는데 ①이 먼저 터져 **실제 예시 그래프가
+// 통째로 지워졌다**(빈 Reviewed/로 재빌드 = 빈 그래프). 잠금을 **시작 시점에** 걸어 둘 다 막는다.
+// 재빌드 성공 경로는 `npm run rebuild:e2e`가 전담한다 — 이 스크립트는 DB를 만지지 않는다.
+fs.writeFileSync(path.join(ROOT, '.lock'),
+  JSON.stringify({ pid: process.pid, holder: 'review-e2e-guard', at: 'test' }), 'utf8');
+
 // ── MCP stdio 클라이언트(최소 구현) ──
 const child = spawn(process.execPath, ['mcp-server/src/index.js'], {
   cwd: REPO,
@@ -146,6 +155,7 @@ try {
     `${approved.data?.file} → Reviewed/ · 잔여 대기 ${approved.data?.remaining}건`);
 
   // 6) review_reject — Reviewed → Rejected (의미 검수 경로) · 재생성은 끈다
+  // 재빌드는 시작 시점에 건 잠금 때문에 거절된다(위 안전핀 참조) — 그 보고가 정직한지를 8)에서 잰다.
   const rejected = await callTool('review_reject', { file: FILE, reason: 'e2e 검증', regenerate: false });
   const rejFile = `${STEM}.kg.rej1.json`;
   const movedToRejected = fs.existsSync(path.join(ROOT, 'Rejected', rejFile))
@@ -160,10 +170,11 @@ try {
     '원장에 반려 횟수와 사유가 기록된다',
     `reject_count=${ledger.sources.e2ekey.reject_count} · 사유="${ledger.sources.e2ekey.last_reject_reason}"`);
 
-  // 8) 승인분 반려는 DB 잔존을 고지한다 (주입기는 슬라이스 7)
-  check(rejected.data?.rebuild?.required === true && rejected.data.rebuild.done === false
-    && rejected.text.includes('Neo4j에 아직 남아 있습니다'),
-  '승인분 반려 시 "DB에 아직 남아 있음"을 고지한다',
+  // 8) 승인분 반려는 제외 재빌드를 부르고, 못 했으면 **못 했다고 말한다**
+  check(rejected.data?.rebuild?.required === true
+    && rejected.data.rebuild.done === false
+    && /kg_rebuild/.test(rejected.data.rebuild.note ?? ''),
+  '승인분 반려 시 재빌드를 시도하고, 실패하면 복구 명령을 안내한다 (§4.3-7 ②)',
   rejected.data?.rebuild?.note ?? '(고지 없음)');
 } catch (err) {
   check(false, '왕복 중 예외', err.message);

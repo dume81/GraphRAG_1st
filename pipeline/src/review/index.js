@@ -281,9 +281,10 @@ export async function approveKg({ file, dirs }) {
  * @param {boolean} [options.regenerate] 기본 true
  * @param {ReturnType<typeof dataPaths>} [options.dirs]
  * @param {Function} [options.generateImpl] 테스트 주입용 — 기본은 generateKg
+ * @param {Function} [options.rebuildImpl] 테스트 주입용 — 기본은 rebuildGraph
  * @returns {Promise<object>}
  */
-export async function rejectKg({ file, reason, regenerate = true, dirs, generateImpl }) {
+export async function rejectKg({ file, reason, regenerate = true, dirs, generateImpl, rebuildImpl }) {
   const name = assertSafeKgFileName(file);
   const paths = dirs ?? (ensureDataDirs(), dataPaths());
   const located = await locateKgFile(paths, name);
@@ -306,9 +307,11 @@ export async function rejectKg({ file, reason, regenerate = true, dirs, generate
   const outName = rejectedFileName(stem, nextCount);
   await fs.rename(path.join(located.dir, name), path.join(paths.rejected, outName));
 
-  // ② 재빌드 — Reviewed/에 있던 파일만 해당. 주입기는 슬라이스 7 몫이므로 여기서는 미실행 보고.
+  // ② 재빌드 — Reviewed/에 있던 파일만 해당(§4.3-7 ②). 이 파일이 빠진 상태로 DB를 복원한다.
+  // **이동(①) 다음에 하는 것이 순서상 중요하다**: 재빌드는 Reviewed/ 폴더를 읽으므로,
+  // 옮기기 전에 돌리면 반려한 자료가 그대로 다시 주입된다.
   const rebuild = located.from === 'Reviewed'
-    ? { required: true, done: false, note: '승인분을 반려했습니다 — 이 자료는 Neo4j에 아직 남아 있습니다. 주입기(kg_rebuild)는 슬라이스 7에서 구현됩니다.' }
+    ? await runRebuildAfterReject(rebuildImpl)
     : { required: false, done: false, note: null };
 
   // ③ 원장 카운터 +1 (+ 사유 기록 — 재생성 지시문 개선의 재료, §4.3-7)
@@ -360,6 +363,38 @@ export async function rejectKg({ file, reason, regenerate = true, dirs, generate
     result.regenerate.skipReason = `재생성을 시작하지 못했습니다 — ${err.message}`;
   }
   return result;
+}
+
+/**
+ * 승인분 반려 직후의 자동 재빌드 (§4.3-7 ②).
+ *
+ * **재빌드 실패를 반려 실패로 만들지 않는다.** 파일은 이미 Rejected/로 옮겨졌고 그것이 사용자의
+ * 의도였다. Neo4j가 죽어 있어도 반려는 성립하며, 남는 것은 "DB가 아직 옛 상태"라는 사실뿐이라
+ * 그것을 요약에 적어 사용자가 나중에 kg_rebuild를 부르게 한다.
+ */
+async function runRebuildAfterReject(rebuildImpl) {
+  const run = rebuildImpl ?? (await import('../inject/index.js')).rebuildGraph;
+  try {
+    const result = await run();
+    if (result?.ok) {
+      return {
+        required: true,
+        done: true,
+        note: `제외 재빌드 완료 — 노드 ${result.nodes}·관계 ${result.relationships} (buildId ${result.buildId}).`,
+      };
+    }
+    return {
+      required: true,
+      done: false,
+      note: `파일은 이미 Rejected/로 이동됐지만 재빌드는 하지 못했습니다 — ${result?.summary ?? '사유 불명'} 나중에 kg_rebuild를 실행하세요.`,
+    };
+  } catch (err) {
+    return {
+      required: true,
+      done: false,
+      note: `파일은 이미 Rejected/로 이동됐지만 재빌드는 하지 못했습니다 — ${err.message}. Neo4j 기동 후 kg_rebuild를 실행하세요.`,
+    };
+  }
 }
 
 /** `review_list` 요약 텍스트 (§4.3-4). */

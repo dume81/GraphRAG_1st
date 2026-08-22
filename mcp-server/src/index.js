@@ -11,6 +11,7 @@ import { registerKgCite } from './tools/kgCite.js';
 import { registerHighlightClear } from './tools/highlightClear.js';
 import { registerKgGenerate } from './tools/kgGenerate.js';
 import { registerReviewTools } from './tools/review.js';
+import { registerKgRebuild } from './tools/kgRebuild.js';
 
 // stdout 오염 방어선 — 실수로 남은 console.log도 stderr로 우회한다.
 console.log = (...args) => console.error(...args);
@@ -31,10 +32,11 @@ const server = new McpServer({ name: 'bibliomind-mcp-server', version: '0.1.0' }
 registerKgStatus(server);
 registerKgGenerate(server);
 registerReviewTools(server);
+registerKgRebuild(server);
 registerKgSearch(server);
 registerKgCite(server);
 registerHighlightClear(server);
-// 나머지 7종 도구는 파이프라인 슬라이스에서 추가한다 (한 파일 = 한 도구 도메인).
+// 나머지 6종 도구는 파이프라인 슬라이스에서 추가한다 (한 파일 = 한 도구 도메인).
 
 async function main() {
   const transport = new StdioServerTransport();

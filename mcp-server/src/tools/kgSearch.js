@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { z } from 'zod';
 import { dataPaths } from '@bibliomind/shared/paths';
 import { buildSummary, toolContent } from './_summary.js';
-import { getReadSession, classifyNeo4jError } from '../lib/neo4jClient.js';
+import { getReadSession, classifyNeo4jError } from '@bibliomind/shared/neo4jClient';
 import { runSearch, pickSummary, SEEDS_MIN_SCORE_RATIO, NODE_LIMIT_DEFAULT, NODE_LIMIT_MAX, HOPS_DEFAULT, HOPS_MAX } from '../lib/searchEngine.js';
 import { recordSearch } from '../lib/lastSearches.js';
 import { pushToHub } from '../vizClient.js';

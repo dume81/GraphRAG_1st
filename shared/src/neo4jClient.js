@@ -1,6 +1,12 @@
-// Neo4j AuraDB 접속 계층 — 읽기 전용 세션(§6.3) + 실패 분류(일시정지·자격증명·기타).
+// Neo4j AuraDB 접속 계층 — 세션 발급 + 실패 분류(일시정지·자격증명·기타).
+//
+// 2026-08-23 이사: mcp-server/src/lib/에 있던 것을 shared로 옮겼다. 슬라이스 7의 주입기가
+// pipeline에 생기면서 **접속·설정 코드의 두 번째 사본이 생길 자리**였기 때문이다.
+// 택하지 않은 대안: pipeline이 자기 드라이버를 따로 만든다 → 접속 설정·실패 분류가 두 벌이 되어
+// 한쪽만 고쳐지는 순간 "검색은 되는데 주입은 안 되는" 상태가 만들어진다. 파일에 mcp 고유 로직이
+// 하나도 없어 이사 비용이 import 1줄 수정뿐이라 옮기는 쪽이 싸다.
 import neo4j from 'neo4j-driver';
-import { loadEnv } from '@bibliomind/shared/env';
+import { loadEnv } from './env.js';
 
 let driver = null;
 
@@ -23,6 +29,19 @@ export function neo4jConfig() {
  * @returns {import('neo4j-driver').Session}
  */
 export function getReadSession() {
+  return openSession(neo4j.session.READ);
+}
+
+/**
+ * 쓰기 세션 — **재빌드 경로 전용**(§2.3.4). 검색 경로는 절대 이것을 쓰지 않는다.
+ * @returns {import('neo4j-driver').Session}
+ */
+export function getWriteSession() {
+  return openSession(neo4j.session.WRITE);
+}
+
+/** 설정 검증 + 드라이버 지연 생성 — 읽기·쓰기가 같은 드라이버를 공유한다. */
+function openSession(accessMode) {
   const cfg = neo4jConfig();
   if (!cfg.configured) {
     const err = new Error('Neo4j 접속 정보가 .env에 없습니다');
@@ -34,7 +53,7 @@ export function getReadSession() {
       connectionAcquisitionTimeout: 15000,
     });
   }
-  return driver.session({ database: cfg.database, defaultAccessMode: neo4j.session.READ });
+  return driver.session({ database: cfg.database, defaultAccessMode: accessMode });
 }
 
 /** 테스트·종료용. */

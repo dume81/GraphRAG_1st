@@ -22,7 +22,8 @@
     "lint": "eslint shared pipeline mcp-server scripts && npm run lint -w visualization-3d",
     "test": "npm test --workspaces --if-present",
     "hub:e2e": "node scripts/hub-e2e.js",
-    "review:e2e": "node scripts/review-e2e.js"
+    "review:e2e": "node scripts/review-e2e.js",
+    "rebuild:e2e": "node scripts/rebuild-e2e.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.30.0",

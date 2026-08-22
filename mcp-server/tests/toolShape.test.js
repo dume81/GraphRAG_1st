@@ -25,6 +25,7 @@ const { registerReviewTools } = await import('../src/tools/review.js');
 const { registerKgSearch } = await import('../src/tools/kgSearch.js');
 const { registerKgCite } = await import('../src/tools/kgCite.js');
 const { registerHighlightClear } = await import('../src/tools/highlightClear.js');
+const { registerKgRebuild } = await import('../src/tools/kgRebuild.js');
 
 function fakeServer() {
   const tools = new Map();
@@ -49,6 +50,10 @@ const SAFE_ARGS = {
   kg_search: { keywords: [] }, // 빈 키워드 = 재호출 안내로 조기 반환(Neo4j 미접속)
   kg_cite: {}, // 검색 기록 없음 = 조기 반환
   highlight_clear: {}, // 죽은 포트로 푸시 — vizClient 무-throw 계약
+  // **kg_rebuild는 잠금이 걸린 상태로 부른다**(beforeAll에서 건다).
+  // 잠금 분기는 DB에 손대기 전에 반환하므로 이 시험이 실제 Aura를 지우는 사고가 원천 차단된다.
+  // 성공 분기는 여기서 덮을 수 없다(실 DB가 필요하다) — `npm run rebuild:e2e`가 그 몫이다.
+  kg_rebuild: {},
 };
 
 let server;
@@ -57,6 +62,10 @@ beforeAll(async () => {
   const { ensureDataDirs, dataPaths, SCHEMA_DEFAULT_FILE } = await import('@bibliomind/shared/paths');
   ensureDataDirs();
   fs.copyFileSync(SCHEMA_DEFAULT_FILE, dataPaths().schemaFile);
+  // 재빌드 잠금을 걸어 둔다 — kg_rebuild가 **DB에 접속하기 전에** 거절로 반환하게 만드는 안전핀.
+  // 이것이 없으면 이 시험 파일이 이사님의 실제 그래프를 지운다.
+  fs.writeFileSync(dataPaths().lockFile,
+    JSON.stringify({ pid: process.pid, holder: 'toolShape-guard', at: 'test' }), 'utf8');
 
   server = fakeServer();
   registerKgStatus(server);
@@ -65,14 +74,15 @@ beforeAll(async () => {
   registerKgSearch(server);
   registerKgCite(server);
   registerHighlightClear(server);
+  registerKgRebuild(server);
 });
 
 afterAll(() => { fs.rmSync(ROOT, { recursive: true, force: true }); });
 
 describe('도구 등록 표면', () => {
-  it('#1 index.js가 등록하는 9종이 전부 있다', () => {
+  it('#1 index.js가 등록하는 10종이 전부 있다', () => {
     expect([...server.tools.keys()].sort()).toEqual([
-      'highlight_clear', 'kg_cite', 'kg_generate', 'kg_search', 'kg_status',
+      'highlight_clear', 'kg_cite', 'kg_generate', 'kg_rebuild', 'kg_search', 'kg_status',
       'review_approve', 'review_list', 'review_reject', 'review_show',
     ]);
   });
@@ -88,7 +98,7 @@ describe('도구 등록 표면', () => {
   });
 
   it('#3 인자 없는 도구는 inputSchema를 선언하지 않는다 (저장소 철칙)', () => {
-    for (const name of ['kg_status', 'review_list', 'highlight_clear']) {
+    for (const name of ['kg_status', 'review_list', 'highlight_clear', 'kg_rebuild']) {
       expect(server.tools.get(name).definition.inputSchema, name).toBeUndefined();
     }
   });

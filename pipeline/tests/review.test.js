@@ -317,14 +317,46 @@ describe('review_reject — 이력 보존 + 카운터 + 자동 재생성 (§4.3-
     expect(r.regenerate.skipReason).toContain('a_p01.md');
   });
 
-  it('#29 **승인분 반려는 DB에 남아 있음을 명시한다** — 주입기는 슬라이스 7 (§4.3-7 ②)', async () => {
+  it('#29 **승인분 반려는 제외 재빌드를 실행한다** (§4.3-7 ② — 슬라이스 7에서 연결)', async () => {
     seedKg('reviewed', 'a_p01');
     seedInputMd('a_p01');
     const spy = spyGenerate();
-    const r = await rejectKg({ file: 'a_p01.kg.json', generateImpl: spy.impl });
+    const calls = [];
+    const rebuildImpl = async () => {
+      calls.push('rebuild');
+      // 재빌드는 Reviewed/를 읽는다 — **이 시점에 파일이 이미 빠져 있어야** 반려가 반영된다.
+      expect(fs.existsSync(path.join(dataPaths().reviewed, 'a_p01.kg.json'))).toBe(false);
+      return { ok: true, nodes: 11, relationships: 18, buildId: '20260823T101112' };
+    };
+    const r = await rejectKg({ file: 'a_p01.kg.json', generateImpl: spy.impl, rebuildImpl });
     expect(r.from).toBe('Reviewed');
+    expect(calls).toEqual(['rebuild']);
+    expect(r.rebuild).toMatchObject({ required: true, done: true });
+    expect(formatReject(r)).toContain('제외 재빌드 완료');
+  });
+
+  it('#29-a **재빌드가 실패해도 반려 자체는 성립한다** — 파일은 이미 옮겨졌다', async () => {
+    seedKg('reviewed', 'a_p01');
+    seedInputMd('a_p01');
+    const spy = spyGenerate();
+    const rebuildImpl = async () => { throw new Error('Neo4j 접속 불가'); };
+    const r = await rejectKg({ file: 'a_p01.kg.json', generateImpl: spy.impl, rebuildImpl });
+    expect(r.ok).toBe(true);
+    expect(fs.existsSync(path.join(dataPaths().rejected, 'a_p01.kg.rej1.json'))).toBe(true);
     expect(r.rebuild).toMatchObject({ required: true, done: false });
-    expect(formatReject(r)).toContain('Neo4j에 아직 남아 있습니다');
+    expect(formatReject(r)).toContain('kg_rebuild를 실행하세요');
+  });
+
+  it('#29-b 구조 검수(Generated) 반려는 재빌드를 부르지 않는다 — DB에 들어간 적이 없다', async () => {
+    seedKg('generated', 'a_p01');
+    seedInputMd('a_p01');
+    const spy = spyGenerate();
+    const calls = [];
+    await rejectKg({
+      file: 'a_p01.kg.json', generateImpl: spy.impl,
+      rebuildImpl: async () => { calls.push('rebuild'); return { ok: true }; },
+    });
+    expect(calls).toEqual([]);
   });
 
   it('#30 없는 파일은 실패로 환원한다', async () => {
@@ -357,7 +389,10 @@ describe('승인 → 반려 왕복 (슬라이스 6 완료 조건)', () => {
     expect(readLedger().sources.k1.reject_count).toBe(0); // 리셋
 
     const spy = { calls: [], impl: async (o) => { spy.calls.push(o); return { generated: 1, failed: 0, results: [] }; } };
-    const rejected = await rejectKg({ file: 'a_p01.kg.json', reason: '의미 검수 반려', generateImpl: spy.impl });
+    const rejected = await rejectKg({
+      file: 'a_p01.kg.json', reason: '의미 검수 반려', generateImpl: spy.impl,
+      rebuildImpl: async () => ({ ok: true, nodes: 0, relationships: 0, buildId: 'T' }),
+    });
     expect(rejected).toMatchObject({ from: 'Reviewed', rejectCount: 1, held: false });
     expect(readLedger().sources.k1.reject_count).toBe(1);
     expect(spy.calls).toHaveLength(1); // 리셋 덕분에 보류가 아니라 재생성으로 간다
