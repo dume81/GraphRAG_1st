@@ -3,6 +3,7 @@
 // → 1층 조립·상한·별칭(단계 4). 상한은 전부 코드 상수(§6.4).
 import neo4j from 'neo4j-driver';
 import { nameKey } from '@bibliomind/shared/normalize';
+import { toJamoUnits, jamoEditDistance } from '@bibliomind/shared/hangul';
 
 /** neo4j-driver의 정수 파라미터(LIMIT 등)는 Integer 타입 필요 — 얇은 래퍼로 격리 */
 function neo4jInt(value) {
@@ -23,7 +24,64 @@ export const PATH_PAIRS_MAX = 10;
 export const REL_SCAN_LIMIT = 2000;
 export const SUMMARY_MAX_CHARS = 160;
 
+// §6.3 단계 2 — T2 점수 하한. 그 키워드의 T2 1위 점수 대비 비율.
+// 근거(2026-08-22 실측): 워터폴 실효 경로의 비교점 6개에서 자연 간극 39.2% ↔ 62.0%의 중앙.
+// 재측정 조건: 슬라이스 2 규모에서 seedFloorCuts 관측 비교점 n≥30 확보 시.
+export const SEEDS_MIN_SCORE_RATIO = 0.5;
+
+// §6.2.3 앵커 복원 — 질문 원문 창과 키워드의 자모 편집거리 상한.
+// 근거: 실측 손상 2건 모두 거리 1(종성 단일 치환). 거리 2 손상은 복원 시도 0건(의도된 보수성).
+export const ANCHOR_MAX_JAMO_DISTANCE = 1;
+
+// §6.2.3 앵커 복원 — 복원을 시도하는 키워드의 최소 글자 수.
+// 근거: 2음절은 거리 1 이웃이 일상 한국어와 겹쳐 '손상이 아닌 별개 단어'를 바꿔치기한다
+// (실측: 마음→마을, 이간→인간, 제갈→재갈). 3글자 이상에서 오복원 0건.
+export const ANCHOR_MIN_KEYWORD_CHARS = 3;
+
 const SYSTEM_PROPS = new Set(['name', 'name_key', 'kgid', 'reviewed_files', 'input_files']);
+
+const PURE_HANGUL_PHRASE = /^[가-힣 ]+$/; // 한글 음절 + 공백만 (nameKey가 소문자화하므로 a-z 불요)
+const RUN_BOUNDARY = /[^0-9a-z가-힣 ]+/; // 구두점을 창 경계로 — 문장 걸침 후보 배제
+
+/**
+ * 질문 원문을 앵커로 손상 키워드를 복원한다. 순수 함수 — DB 접근·부수효과 없음(§6.2.3).
+ *
+ * 설계 원칙: 앵커는 이 호출에 전달된 question 문자열이다. 시스템은 사용자를 교정하지 않고,
+ * 후보 집합을 question의 부분 문자열로 봉쇄한다(그래프 쪽 추측 금지).
+ *
+ * 창 길이를 키워드와 같은 글자 수로 고정한 근거: 음절은 자모 2~3개이므로 거리 1로는
+ * 음절 개수가 바뀔 수 없다 — 다른 길이 창은 계산 낭비이자 오탐 공간이다.
+ * 어절 정렬을 좌측만 요구하는 근거: 한국어는 교착어라 명사 뒤에 조사가 붙는다("일륜도가").
+ * 우측까지 경계를 요구하면 실사고 1(일륨도)이 복원되지 않는다(실측 확인).
+ *
+ * @param {string} keyword 워터폴 전 계층 미적중 키워드
+ * @param {string | null | undefined} question 도구가 받은 질문 문자열
+ * @returns {string | null} 복원 키워드(nameKey 표기) 또는 null(복원하지 않음)
+ */
+export function pickAnchorCandidate(keyword, question) {
+  if (typeof question !== 'string' || question.length === 0) return null; // 가드1 — 앵커 부재
+  const kw = nameKey(keyword);
+  if (!PURE_HANGUL_PHRASE.test(kw)) return null; // 가드2 — 한글 음절+공백만
+  const kwChars = [...kw];
+  if (kwChars.length < ANCHOR_MIN_KEYWORD_CHARS) return null; // 가드3 — 짧은 키워드 제외
+  const q = nameKey(question);
+  if (q.includes(kw)) return null; // 가드4 — 축자 존재 = 손상 아님
+  const kwUnits = toJamoUnits(kw);
+  const found = new Set();
+  for (const run of q.split(RUN_BOUNDARY)) {
+    const chars = [...run];
+    for (let i = 0; i + kwChars.length <= chars.length; i += 1) {
+      const cand = chars.slice(i, i + kwChars.length).join('');
+      if (cand === kw) return null; // 가드4 이중 안전망
+      if (cand.trim() !== cand) continue; // 앞뒤 공백 창 배제
+      if (!PURE_HANGUL_PHRASE.test(cand)) continue;
+      if (i > 0 && chars[i - 1] !== ' ') continue; // 가드5 — 어절 시작 정렬(좌측)
+      const d = jamoEditDistance(kwUnits, toJamoUnits(cand), ANCHOR_MAX_JAMO_DISTANCE);
+      if (d >= 1 && d <= ANCHOR_MAX_JAMO_DISTANCE) found.add(cand);
+    }
+  }
+  return found.size === 1 ? [...found][0] : null; // 가드6 — 0건·모호(2종 이상)면 복원 안 함
+}
 
 /**
  * Lucene 특수문자 이스케이프 — 순수 텀만 전달(쿼리 주입 차단, §6.2.3).
