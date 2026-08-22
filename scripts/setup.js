@@ -70,6 +70,34 @@ for (const bin of ['codex', 'claude']) {
   );
 }
 
+// ── ④-b 커밋 전 가드 훅 활성화 (멱등 — 2026-08-22 재발 방지 결정 2) ──
+// .git/hooks는 버전 관리가 안 돼 클론하면 사라진다. 커밋되는 .githooks/를 두고
+// core.hooksPath로 가리킨다. 이미 같은 값이면 아무것도 하지 않는다.
+try {
+  const hooksDir = path.join(REPO_ROOT, '.githooks');
+  if (!fs.existsSync(path.join(hooksDir, 'pre-commit'))) {
+    note('커밋 전 가드 훅', false, '.githooks/pre-commit 없음 — 저장소가 손상됐거나 구버전입니다');
+  } else {
+    const read = spawnSync('git', ['config', '--get', 'core.hooksPath'], {
+      cwd: REPO_ROOT, encoding: 'utf8',
+    });
+    const current = (read.stdout || '').trim();
+    if (current === '.githooks') {
+      note('커밋 전 가드 훅', true, '이미 활성 — core.hooksPath=.githooks');
+    } else {
+      const w = spawnSync('git', ['config', 'core.hooksPath', '.githooks'], {
+        cwd: REPO_ROOT, encoding: 'utf8',
+      });
+      note('커밋 전 가드 훅', w.status === 0,
+        w.status === 0
+          ? `활성화 — core.hooksPath=.githooks${current ? ` (이전 값 "${current}" 대체)` : ''}`
+          : `설정 실패: ${(w.stderr || '').trim() || 'git 명령 실패'}`);
+    }
+  }
+} catch (err) {
+  note('커밋 전 가드 훅', false, err.message);
+}
+
 // ── ⑤ MCP 등록 명령 출력 (절대경로 자동 치환) ────────────────────────
 const serverEntry = path.join(REPO_ROOT, 'mcp-server', 'src', 'index.js');
 note('MCP 등록 명령', true, '아래 출력 참조');
