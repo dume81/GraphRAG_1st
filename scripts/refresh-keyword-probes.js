@@ -37,17 +37,26 @@ if (sinceRaw && Number.isNaN(SINCE)) {
 }
 const OUT = path.resolve(REPO, argValue('--out') ?? 'mcp-server/fixtures/keyword-probes-m4.json');
 
-/** tool_result 본문에서 동봉된 JSON 블록을 꺼낸다(요약 텍스트 + ```json 블록 구조). */
+/**
+ * tool_result 본문에서 동봉된 JSON 블록을 꺼낸다(요약 텍스트 + ```json 블록 구조).
+ *
+ * **파싱 실패는 반드시 성공과 구분해서 돌려준다(A1, 2026-08-22).** 이전 판은 실패 시에도
+ * null을 돌려줬고, 호출부가 그것을 `seeds = []` → `seedCount: 0` · `unmatched: []`로 옮겼다.
+ * 그러면 "도구 출력을 읽지 못했다"가 "시드가 0건이었다"와 완전히 같은 기록이 된다.
+ * 더 나쁜 것은 `unmatched: []`가 빈 **배열**이라 check-keywords survey가 그것을 유효한
+ * 목록으로 믿고 손상 키워드를 "시드를 얻음(무해)"으로 분류해 **거짓 부재 후보를 은폐**한다는 점이다.
+ * @returns {{ ok: true, data: any } | { ok: false, reason: string }}
+ */
 function parseResultData(part) {
   const raw = typeof part.content === 'string'
     ? part.content
     : (part.content ?? []).map((c) => (typeof c === 'string' ? c : c.text ?? '')).join('\n');
   const m = /```json\s*([\s\S]*?)```/.exec(raw);
-  if (!m) return null;
+  if (!m) return { ok: false, reason: 'json 블록 없음' };
   try {
-    return JSON.parse(m[1]);
-  } catch {
-    return null;
+    return { ok: true, data: JSON.parse(m[1]) };
+  } catch (e) {
+    return { ok: false, reason: `JSON 파싱 실패: ${e.message}` };
   }
 }
 
@@ -86,13 +95,31 @@ function extract(file) {
         const call = inflight.get(part.tool_use_id);
         inflight.delete(part.tool_use_id);
         if (SINCE !== null && (call.tsMs === null || call.tsMs < SINCE)) continue;
-        const data = parseResultData(part);
-        const seeds = Array.isArray(data?.seeds) ? data.seeds : [];
-        probes.push({
+        const parsed = parseResultData(part);
+        const head = {
           ts: call.ts,
           question: call.question,
           questionSource: call.questionSource,
           keywords: call.keywords,
+        };
+        if (!parsed.ok) {
+          // 미측정으로 명시한다 — 0건이 아니라 "모른다". null과 [] 를 섞지 않는다.
+          probes.push({
+            ...head,
+            parseFailed: true,
+            parseFailReason: parsed.reason,
+            seedCount: null,
+            seedTiers: [],
+            restoredFrom: [],
+            unmatched: null,
+          });
+          continue;
+        }
+        const data = parsed.data;
+        const seeds = Array.isArray(data?.seeds) ? data.seeds : [];
+        probes.push({
+          ...head,
+          parseFailed: false,
           seedCount: seeds.reduce((s, x) => s + (x.matched?.length ?? 0), 0),
           seedTiers: seeds.map((x) => `${x.keyword}:${x.tier}${x.restoredFrom ? `(복원←${x.restoredFrom})` : ''}`),
           restoredFrom: seeds.filter((x) => x.restoredFrom).map((x) => x.restoredFrom),
@@ -138,3 +165,8 @@ const tokens = probes.reduce((s, p) => s + p.keywords.length, 0);
 console.log(`수집 ${probes.length}건 · 키워드 토큰 ${tokens}개 → ${path.relative(REPO, OUT)}`);
 console.log(`질문 채널: tool-arg ${probes.filter((p) => p.questionSource === 'tool-arg').length}건 / 직전 발화 대체 ${probes.filter((p) => p.questionSource !== 'tool-arg').length}건`);
 console.log(`시드 0건 호출: ${probes.filter((p) => p.seedCount === 0).length}건 · 복원 발화: ${probes.filter((p) => p.restoredFrom.length > 0).length}건`);
+const failed = probes.filter((p) => p.parseFailed);
+console.log(failed.length === 0
+  ? '파싱 실패(미측정): 0건 — 수집분 전건이 도구 출력까지 읽혔다'
+  : `⚠ 파싱 실패(미측정): ${failed.length}건 — 시드 0건과 구분해 seedCount:null로 기록했다. 이 호출들은 "손상 없음"의 근거가 되지 못한다`);
+for (const f of failed) console.log(`    ${f.ts} keywords=${JSON.stringify(f.keywords)} — ${f.parseFailReason}`);

@@ -60,24 +60,33 @@ function surveyMain(fixture) {
       const missed = unmatchedList
         ? unmatchedList.includes(row.keyword)
         : (probe.seedCount ?? 0) === 0; // unmatched가 없는 낡은 픽스처용 폴백
-      suspects.push({ ...row, restored, missed, seedCount: probe.seedCount ?? null, seedTiers: probe.seedTiers ?? [], ts: probe.ts });
+      // 수집기가 도구 출력을 못 읽은 호출은 **미측정**이다(A1, 2026-08-22).
+      // 이전 판은 파싱 실패가 seedCount:0·unmatched:[] 로 기록돼 여기서 "시드를 얻음(무해)"으로
+      // 분류됐다 — 즉 읽기 실패가 거짓 부재 후보를 조용히 지워 버렸다. 이제는 세 번째 값으로 센다.
+      const unmeasured = probe.parseFailed === true;
+      suspects.push({ ...row, restored, missed, unmeasured, seedCount: probe.seedCount ?? null, seedTiers: probe.seedTiers ?? [], ts: probe.ts });
     }
   }
   const tokens = fixture.probes.reduce((s, p) => s + p.keywords.length, 0);
   // 복원됐거나 그 키워드 자신이 시드를 얻었으면 결과에 해가 없다 — 관측 표본으로만 보고한다.
-  const falseAbsenceCandidates = suspects.filter((s) => !s.restored && s.missed);
+  const unmeasuredSuspects = suspects.filter((s) => s.unmeasured);
+  const falseAbsenceCandidates = suspects.filter((s) => !s.unmeasured && !s.restored && s.missed);
+  const parseFailedProbes = fixture.probes.filter((p) => p.parseFailed === true).length;
   const verdict = {
     mode: 'survey',
     probes: fixture.probes.length,
     tokens,
     suspects: suspects.length,
-    rescued: suspects.length - falseAbsenceCandidates.length,
+    rescued: suspects.length - falseAbsenceCandidates.length - unmeasuredSuspects.length,
     falseAbsenceCandidates: falseAbsenceCandidates.length,
-    pass: falseAbsenceCandidates.length === 0,
+    parseFailedProbes,
+    unmeasured: unmeasuredSuspects.length,
+    // 미측정이 남아 있으면 "거짓 부재 0건"을 주장할 수 없다 — 상시 규칙 8조 제4조의 4값 판정.
+    pass: falseAbsenceCandidates.length === 0 && unmeasuredSuspects.length === 0,
   };
 
   if (asJson) {
-    console.log(JSON.stringify({ verdict, suspects, falseAbsenceCandidates }, null, 2));
+    console.log(JSON.stringify({ verdict, suspects, falseAbsenceCandidates, unmeasuredSuspects }, null, 2));
   } else {
     console.log(`[check-keywords · survey] 프로브 ${verdict.probes}건 · 키워드 토큰 ${verdict.tokens}개 (수집 ${fixture.capturedAt ?? '?'}${fixture.since ? ` / --since ${fixture.since}` : ''})`);
     console.log('');
@@ -86,18 +95,27 @@ function surveyMain(fixture) {
     } else {
       console.log('  손상 의심:');
       for (const s of suspects) {
-        const fate = s.restored
-          ? '런타임 복원됨 ✓'
-          : s.missed ? '복원 실패 · 이 키워드 미적중 ← 거짓 부재 후보' : '이 키워드가 시드를 얻음(손상 무해)';
+        const fate = s.unmeasured
+          ? '미측정 — 수집기가 이 호출의 도구 출력을 읽지 못했다(무해의 근거 아님)'
+          : s.restored
+            ? '런타임 복원됨 ✓'
+            : s.missed ? '복원 실패 · 이 키워드 미적중 ← 거짓 부재 후보' : '이 키워드가 시드를 얻음(손상 무해)';
         console.log(`    "${s.keyword}" → "${s.suspected}"  [${fate}]`);
         console.log(`        질문: ${JSON.stringify(s.question)}`);
       }
     }
     console.log('');
+    if (verdict.parseFailedProbes > 0) {
+      console.log(`  ⚠ 파싱 실패 호출 ${verdict.parseFailedProbes}건 — 이 호출의 키워드는 운명을 알 수 없다(미측정 ${verdict.unmeasured}건)`);
+      console.log('');
+    }
     console.log(verdict.pass
-      ? `  ✓ 거짓 부재 후보 0건 — 손상 의심 ${verdict.suspects}건 중 ${verdict.rescued}건은 복원 또는 적중으로 무해`
-      : `  ✗ 거짓 부재 후보 ${verdict.falseAbsenceCandidates}건 — Aura 직접 조회로 실재 여부를 확정할 것`);
+      ? `  ✓ 거짓 부재 후보 0건 · 미측정 0건 — 손상 의심 ${verdict.suspects}건 중 ${verdict.rescued}건은 복원 또는 적중으로 무해`
+      : verdict.falseAbsenceCandidates > 0
+        ? `  ✗ 거짓 부재 후보 ${verdict.falseAbsenceCandidates}건 — Aura 직접 조회로 실재 여부를 확정할 것`
+        : `  ✗ 미측정 ${verdict.unmeasured}건 — 거짓 부재 0건을 주장할 수 없다. 파싱 실패 원인을 먼저 해소할 것`);
     for (const c of falseAbsenceCandidates) console.log(`      후보: "${c.keyword}" (질문 표기 "${c.suspected}")`);
+    for (const u of unmeasuredSuspects) console.log(`      미측정: "${u.keyword}" (질문 표기 "${u.suspected}") ts=${u.ts}`);
   }
   process.exitCode = verdict.pass ? 0 : 1;
 }
@@ -121,6 +139,17 @@ function main() {
   );
   const falseAlarms = flagged.filter((f) => !expected.some((e) => e.keyword === f.keyword));
 
+  // ── mustNotDetect — 검출되면 안 되는 것 (A1, 2026-08-22) ──
+  // expectedDamaged가 "검출해야 할 것"이라면 이쪽은 반대 방향의 known-answer다.
+  // 필요한 이유: 계측기가 **느슨해지는** 방향(가드 제거·거리 상한 상향)은 픽스처의
+  // 정상 토큰 32개로는 드러나지 않는다 — 그 토큰들은 애초에 질문에 거리 1 후보가
+  // 없어서 가드를 꺼도 무경보이기 때문이다(뮤테이션 실측: 가드 제거 뮤턴트 생존).
+  // 여기 쌍은 **가드를 끄면 실제로 값이 튀어나오는** 입력만 골랐다.
+  const mustNotDetect = fixture.mustNotDetect || [];
+  const overDetected = mustNotDetect
+    .map((m) => ({ ...m, got: pickAnchorCandidate(m.keyword, m.question) }))
+    .filter((m) => m.got !== null);
+
   const verdict = {
     probes: fixture.probes.length,
     tokens: rows.length,
@@ -129,11 +158,13 @@ function main() {
     missed: missed.length,
     falseAlarms: falseAlarms.length,
     undetectable: cannotDetect.length,
-    pass: missed.length === 0 && falseAlarms.length === 0,
+    mustNotDetect: mustNotDetect.length,
+    overDetected: overDetected.length,
+    pass: missed.length === 0 && falseAlarms.length === 0 && overDetected.length === 0,
   };
 
   if (asJson) {
-    console.log(JSON.stringify({ verdict, flagged, missed, falseAlarms }, null, 2));
+    console.log(JSON.stringify({ verdict, flagged, missed, falseAlarms, overDetected }, null, 2));
   } else {
     console.log(`[check-keywords] 프로브 ${verdict.probes}건 · 키워드 토큰 ${verdict.tokens}개 (픽스처 ${fixture.capturedStamp})`);
     console.log('');
@@ -154,12 +185,21 @@ function main() {
         console.log(`    "${e.keyword}" (정상 표기 "${e.correct}") — ${e.judgment}`);
       }
     }
+    if (mustNotDetect.length > 0) {
+      console.log('');
+      console.log(`  검출되면 안 되는 것 ${mustNotDetect.length}건 (가드 판별력) — 과잉 검출 ${overDetected.length}건`);
+      for (const m of mustNotDetect) {
+        const got = pickAnchorCandidate(m.keyword, m.question);
+        console.log(`    ${got === null ? '✓' : '✗'} "${m.keyword}" + ${JSON.stringify(m.question)} → ${JSON.stringify(got)}  [${m.guard}]`);
+      }
+    }
     console.log('');
     console.log(verdict.pass
-      ? `  ✓ known-answer 통과 — 검출해야 할 ${verdict.mustDetect}건 전건 검출, 오경보 0`
-      : `  ✗ known-answer 실패 — 미검출 ${verdict.missed}건 / 오경보 ${verdict.falseAlarms}건`);
+      ? `  ✓ known-answer 통과 — 검출해야 할 ${verdict.mustDetect}건 전건 검출, 오경보 0, 과잉 검출 0`
+      : `  ✗ known-answer 실패 — 미검출 ${verdict.missed}건 / 오경보 ${verdict.falseAlarms}건 / 과잉 검출 ${verdict.overDetected}건`);
     for (const m of missed) console.log(`      미검출: "${m.keyword}" (기대 복원 "${m.correct}")`);
     for (const f of falseAlarms) console.log(`      오경보: "${f.keyword}" → "${f.suspected}"`);
+    for (const o of overDetected) console.log(`      과잉 검출: "${o.keyword}" → "${o.got}" — ${o.why}`);
   }
 
   process.exitCode = verdict.pass ? 0 : 1;
