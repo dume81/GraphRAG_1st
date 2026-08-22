@@ -53,8 +53,12 @@ describe('resolveEngine — 시작 엔진 선택 (§1.4)', () => {
 });
 
 describe('classifyFailure — 실패 분류 (§1.4)', () => {
-  it('#6 한도 문구는 종료 코드보다 먼저 본다 — 코드 0이어도 rate_limit', () => {
-    expect(classifyFailure({ code: 0, stdout: 'usage limit reached', stderr: '', timedOut: false, spawnError: null }).kind)
+  // 2026-08-22 명제 교체: 초판은 *"한도 문구는 종료 코드보다 먼저 본다 — 코드 0이어도
+  // rate_limit"* 이었다. 그 전제("0으로 끝나면서 안내 문구만 뱉는 경우가 있다")는 확인되지
+  // 않은 가정이었고, **바로 그 가정이 실사고를 냈다** — 정상 종료한 생성물의 본문에 있던
+  // 주소 번지수 429가 한도로 읽혀 배치가 중단됐다. 새 명제는 아래와 같다.
+  it('#6 한도는 **비정상 종료 + stderr 문구**일 때만 잡는다', () => {
+    expect(classifyFailure({ code: 1, stdout: '', stderr: 'usage limit reached', timedOut: false, spawnError: null }).kind)
       .toBe('rate_limit');
   });
 
@@ -84,6 +88,31 @@ describe('classifyFailure — 실패 분류 (§1.4)', () => {
 
   it('#12 정상 종료는 null (실패 아님)', () => {
     expect(classifyFailure({ code: 0, stdout: '{}', stderr: '', timedOut: false, spawnError: null })).toBeNull();
+  });
+
+  // ── 2026-08-22 실사고 회귀 (살해 케이스) ──
+  // 자료 본문의 회사 주소 "서울시 동대문구 장안동 429-2"가 HTTP 429로 오인돼
+  // **정상 생성이 한도 소진으로 기록되고 배치가 중단**됐다. 두 엔진이 같은 파일에서
+  // 동시에 "실패"한 것도 엔진 문제가 아니라 이 오탐 때문이었다.
+  it('#12-a **자료 본문의 번지수 429를 한도로 읽지 않는다** — 실사고 회귀', () => {
+    const kg = JSON.stringify({ nodes: [{ id: '0', label: 'Place', properties: { name: '서울시 동대문구 장안동 429-2 제이빌딩 203호' } }], relationships: [] });
+    expect(classifyFailure({ code: 0, stdout: kg, stderr: '', timedOut: false, spawnError: null })).toBeNull();
+  });
+
+  it('#12-b **모델이 쓴 본문은 한도 신호로 쓰지 않는다** — stdout에 한도 문구가 있어도', () => {
+    // 모델이 "rate limit"이라는 말을 자료에서 옮겨 적을 수 있다. 그건 시스템 신호가 아니다.
+    const kg = '{"nodes":[{"id":"0","label":"Concept","properties":{"name":"API rate limit 정책"}}],"relationships":[]}';
+    expect(classifyFailure({ code: 0, stdout: kg, stderr: '', timedOut: false, spawnError: null })).toBeNull();
+  });
+
+  it('#12-c 문맥 있는 HTTP 429는 여전히 한도로 잡는다 (stderr·비정상 종료)', () => {
+    expect(classifyFailure({ code: 1, stdout: '', stderr: 'request failed with HTTP 429', timedOut: false, spawnError: null }).kind)
+      .toBe('rate_limit');
+  });
+
+  it('#12-d 정상 종료(0)면 stderr에 한도 문구가 있어도 한도가 아니다 — 결과가 나왔다', () => {
+    expect(classifyFailure({ code: 0, stdout: '{}', stderr: 'warning: approaching rate limit', timedOut: false, spawnError: null }))
+      .toBeNull();
   });
 });
 

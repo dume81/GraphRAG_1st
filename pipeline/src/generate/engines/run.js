@@ -8,8 +8,14 @@
 
 import { winSpawn, WIN_NOT_FOUND_EXIT_CODE } from '@bibliomind/shared/winSpawn';
 
-/** 한도 소진 안내 문구 — 두 엔진의 표현을 함께 본다(대소문자 무시). */
-const RATE_LIMIT_RE = /rate[ _-]?limit|usage limit|quota exceeded|too many requests|사용량 한도|한도에 도달|429/i;
+/**
+ * 한도 소진 안내 문구 — 두 엔진의 표현을 함께 본다(대소문자 무시).
+ *
+ * **맨숫자 `429`를 넣지 않는다.** 2026-08-22 실사고: 자료 본문의 회사 주소
+ * "서울시 동대문구 장안동 **429**-2"가 HTTP 429로 오인돼 **정상 생성이 한도 소진으로
+ * 기록**됐다. HTTP 상태 코드는 반드시 `HTTP`/`status` 같은 문맥과 함께 있을 때만 센다.
+ */
+const RATE_LIMIT_RE = /rate[ _-]?limit|usage limit|quota exceeded|too many requests|사용량 한도|한도에 도달|(?:http|status)[^0-9]{0,10}429/i;
 
 /**
  * CLI를 실행하고 프롬프트를 stdin으로 흘려 넣는다.
@@ -61,10 +67,15 @@ export function runCli({ bin, args, input, cwd, timeoutMs, spawnImpl = winSpawn 
  * @returns {{ kind: 'timeout'|'rate_limit'|'crash'|'not_installed', summary: string } | null} null = 성공
  */
 export function classifyFailure(r) {
-  const blob = `${r.stdout}\n${r.stderr}`;
+  // **모델이 쓴 자유 본문(stdout)을 시스템 신호로 읽지 않는다** (2026-08-22 실사고 수리).
+  // 초판은 stdout+stderr를 함께 봤는데, stdout에는 모델이 생성한 KG JSON이 들어 있다.
+  // 자료에 있던 주소 번지수 "429"가 그대로 실려 나와 한도 소진으로 오판됐고,
+  // **정상 생성 1건이 실패로 기록되고 배치가 중단**됐다.
+  // 한도 안내는 CLI가 stderr(또는 명시적 오류 봉투)로 낸다 — 거기서만 찾는다.
+  const signal = String(r.stderr ?? '');
 
-  // 한도는 종료 코드보다 먼저 본다 — 0으로 끝나면서 안내 문구만 뱉는 경우가 있다.
-  if (RATE_LIMIT_RE.test(blob)) {
+  // 정상 종료(0)면 결과가 나온 것이다 — 본문에 무슨 단어가 있든 한도가 아니다.
+  if (r.code !== 0 && RATE_LIMIT_RE.test(signal)) {
     return { kind: 'rate_limit', summary: '엔진 사용량 한도에 걸렸습니다.' };
   }
   if (r.timedOut) {

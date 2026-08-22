@@ -7,7 +7,7 @@
 //     num_turns가 1로 확인돼 목적이 이미 충족된다.
 //   - 도구 차단은 헤드리스(`-p`) 기본 차단으로 충분 — 실측 부작용 0건.
 
-import { runCli, classifyFailure } from './run.js';
+import { runCli, classifyFailure, RATE_LIMIT_RE } from './run.js';
 
 export const ENGINE_NAME = 'claude';
 
@@ -42,6 +42,11 @@ export async function run(req) {
   }
   if (envelope?.is_error === true) {
     const why = String(envelope.result ?? '').slice(0, 200);
+    // 봉투가 **명시적으로 오류라고 말할 때만** 그 본문을 신호로 읽는다 — 이때의 result는
+    // 모델의 자유 생성물이 아니라 오류 메시지다(2026-08-22 오탐 수리와 짝을 이루는 예외).
+    if (RATE_LIMIT_RE.test(why)) {
+      return { ok: false, kind: 'rate_limit', summary: `엔진 사용량 한도에 걸렸습니다 — ${why}` };
+    }
     return { ok: false, kind: 'crash', summary: `엔진이 오류를 보고했습니다${why ? ` — ${why}` : ''}` };
   }
   const text = String(envelope?.result ?? '');
