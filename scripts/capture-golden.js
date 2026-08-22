@@ -1,0 +1,254 @@
+// capture-golden — 개선 전/후 대조용 기준선 캡처 (유지보수 M1).
+//
+// 두 가지를 뜬다:
+//   (A) Aura 실물 덤프 + examples 원본 대조  → data/backups/aura-<stamp>.json  (data/ 는 커밋 제외)
+//   (B) 골든 픽스처(검색 동작 기준선)        → mcp-server/fixtures/golden-searches.json  (커밋 대상)
+//
+// 결정론 검증: 모든 케이스를 2회 실행해 완전 일치를 확인한다(불일치 시 비정상 종료).
+// 주의: MCP 왕복 없이 searchEngine을 직접 호출하므로 data/runtime/last-searches.json(5건 롤링)을 오염시키지 않는다.
+//
+// 사용법:  node scripts/capture-golden.mjs [--stamp YYYYMMDDTHHmmss]
+
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { getReadSession, closeDriver } from '../mcp-server/src/lib/neo4jClient.js';
+import { runSearch, escapeLucene } from '../mcp-server/src/lib/searchEngine.js';
+import { nameKey } from '../shared/src/normalize.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO = path.resolve(HERE, '..');
+const EXAMPLE_FILE = path.join(REPO, 'examples', 'KG_Demon Slayer_Draft_01.json');
+const FIXTURE_FILE = path.join(REPO, 'mcp-server', 'fixtures', 'golden-searches.json');
+const BACKUP_DIR = path.join(REPO, 'data', 'backups');
+
+const stampArg = process.argv.indexOf('--stamp');
+const STAMP = stampArg > -1 ? process.argv[stampArg + 1] : '20260822T000000';
+
+/**
+ * 판정 21문에서 실제 사용된 키워드 + 손상 프로브 + 오탐 프로브.
+ * note = 어느 판정 문항과 연결되는지(추적용).
+ */
+const CASES = [
+  { id: 'S01', keywords: ['귀살대'], note: 'A1 — T1 기대' },
+  { id: 'S02', keywords: ['우로코다키 사콘지'], note: 'A2 — T1 확정' },
+  { id: 'S03', keywords: ['일륜도'], note: 'A3 정상 표기 — T1 적중(반증 실행 근거)' },
+  { id: 'S04', keywords: ['전집중 호흡'], note: 'A4 — T1 확정' },
+  { id: 'S05', keywords: ['다이쇼 시대'], note: 'A5 — T1' },
+  { id: 'S06', keywords: ['탄지로'], note: 'B1/D2/E2 — T2 확정' },
+  { id: 'S07', keywords: ['네즈코'], note: 'B2 — T2. 오탐(하가네즈카 호타루) 관찰 지점' },
+  { id: 'S08', keywords: ['기유'], note: 'B3 — T2 확정' },
+  { id: 'S09', keywords: ['호타루'], note: 'B4 — T2 확정' },
+  { id: 'S10', keywords: ['최종선별'], note: 'B5 — T2' },
+  { id: 'S11', keywords: ['사비토'], note: 'C2 — T1 확정' },
+  { id: 'S12', keywords: ['마코모'], note: 'C2 — T1 확정' },
+  { id: 'S13', keywords: ['카마도 가족'], note: 'C3 — T1 확정' },
+  { id: 'S14', keywords: ['재갈'], note: 'C4' },
+  { id: 'S15', keywords: ['도깨비'], note: 'B2 보조 — T1 기대' },
+  { id: 'S16', keywords: ['사부로 영감'], note: 'E3 — 시드 적중·속성 부재' },
+  { id: 'S17', keywords: ['무잔'], note: 'E1 — 부정 대조(unmatched 기대)' },
+  { id: 'S18', keywords: ['혈귀'], note: 'E1 정상 표기 — 부재 기대' },
+  // ── 손상 프로브: M2 개선 후 S19는 반전(적중), S20은 불변(여전히 부재)이어야 한다 ──
+  { id: 'S19', keywords: ['일륨도'], note: '손상 프로브 — 거짓 부재 1호(A3). 개선 후 반전 기대' },
+  { id: 'S20', keywords: ['혐귀'], note: '손상 프로브 — 대상 자체 부재. 개선 후에도 불변 기대' },
+  // ── 복합 키워드(경로 문항 재현) ──
+  { id: 'M01', keywords: ['탄지로', '귀살대'], note: 'C1' },
+  { id: 'M02', keywords: ['사비토', '마코모'], note: 'C2' },
+  { id: 'M03', keywords: ['네즈코', '재갈'], note: 'C4' },
+  { id: 'M04', keywords: ['우로코다키 사콘지', '탄지로'], note: 'C5' },
+  { id: 'M05', keywords: ['네즈코', '도깨비'], note: 'B2' },
+];
+
+const sortedKgids = (arr) => arr.map((x) => x.kgid).filter(Boolean).sort();
+
+/** 픽스처에 담을 결정론적 요약으로 축약한다(휘발 필드 제외). */
+function digest(result) {
+  return {
+    seeds: result.seeds.map((s) => ({ keyword: s.keyword, tier: s.tier, matched: [...s.matched].sort() })),
+    unmatched: [...result.unmatched].sort(),
+    layer1: {
+      nodeCount: result.nodes.length,
+      relCount: result.rels.length,
+      truncated: result.truncated,
+      nodeKgids: sortedKgids(result.nodes),
+      relKgids: sortedKgids(result.rels),
+    },
+    ftWarning: result.ftWarning,
+  };
+}
+
+/** T2 원점수 분포 — 점수 하한(50%) 도입 전의 '전' 상태 증거. */
+async function t2Probe(session, keyword) {
+  const q = escapeLucene(nameKey(keyword));
+  try {
+    const res = await session.run(
+      `CALL db.index.fulltext.queryNodes('kg_fulltext', $q) YIELD node, score
+       RETURN node.name AS name, node.kgid AS kgid, score ORDER BY score DESC, name LIMIT 10`,
+      { q },
+    );
+    const rows = res.records.map((r) => ({
+      name: r.get('name'),
+      kgid: r.get('kgid'),
+      score: Number(r.get('score')),
+    }));
+    if (rows.length === 0) return { hits: [] };
+    const top = rows[0].score;
+    return {
+      topScore: top,
+      hits: rows.map((r) => ({ ...r, ratioToTop: Number((r.score / top).toFixed(4)) })),
+      // 50% 하한 적용 시 잘려나갈 항목 — 개선 후 실제 결과와 대조할 예측치
+      wouldCutAt50: rows.filter((r) => r.score / top < 0.5).map((r) => r.name),
+    };
+  } catch (err) {
+    return { error: String(err.message || err) };
+  }
+}
+
+async function dumpGraph(session) {
+  const nodes = (
+    await session.run(
+      `MATCH (n:RKEntity) RETURN n.kgid AS kgid, n.name AS name, labels(n) AS labels, properties(n) AS props
+       ORDER BY n.kgid`,
+    )
+  ).records.map((r) => ({
+    kgid: r.get('kgid'),
+    name: r.get('name'),
+    labels: [...r.get('labels')].sort(),
+    props: r.get('props'),
+  }));
+
+  const rels = (
+    await session.run(
+      `MATCH (a:RKEntity)-[x]->(b:RKEntity)
+       RETURN x.kgid AS kgid, type(x) AS type, a.kgid AS from, b.kgid AS to, properties(x) AS props
+       ORDER BY type(x), a.kgid, b.kgid`,
+    )
+  ).records.map((r) => ({
+    kgid: r.get('kgid'),
+    type: r.get('type'),
+    from: r.get('from'),
+    to: r.get('to'),
+    props: r.get('props'),
+  }));
+
+  return { nodes, rels };
+}
+
+function compareWithExample(dump) {
+  const src = JSON.parse(readFileSync(EXAMPLE_FILE, 'utf8'));
+  const srcNames = src.nodes.map((n) => n.properties?.name).filter(Boolean).sort();
+  const dbNames = dump.nodes.map((n) => n.name).filter(Boolean).sort();
+  const srcTypes = src.relationships.map((r) => r.type).sort();
+  const dbTypes = dump.rels.map((r) => r.type).sort();
+
+  const missing = srcNames.filter((n) => !dbNames.includes(n));
+  const extra = dbNames.filter((n) => !srcNames.includes(n));
+
+  return {
+    source: path.basename(EXAMPLE_FILE),
+    nodeCount: { example: src.nodes.length, aura: dump.nodes.length, match: src.nodes.length === dump.nodes.length },
+    relCount: {
+      example: src.relationships.length,
+      aura: dump.rels.length,
+      match: src.relationships.length === dump.rels.length,
+    },
+    nodeNamesIdentical: JSON.stringify(srcNames) === JSON.stringify(dbNames),
+    relTypesIdentical: JSON.stringify(srcTypes) === JSON.stringify(dbTypes),
+    missingInAura: missing,
+    extraInAura: extra,
+  };
+}
+
+async function main() {
+  const session = getReadSession();
+  const log = (...a) => console.log(...a);
+
+  try {
+    // ── (A) 실물 덤프 + 원본 대조 ──
+    log('[1/4] Aura 실물 덤프...');
+    const dump = await dumpGraph(session);
+    const comparison = compareWithExample(dump);
+    mkdirSync(BACKUP_DIR, { recursive: true });
+    const backupPath = path.join(BACKUP_DIR, `aura-${STAMP}.json`);
+    writeFileSync(
+      backupPath,
+      `${JSON.stringify({ capturedStamp: STAMP, comparison, graph: dump }, null, 2)}\n`,
+      'utf8',
+    );
+    log(`      노드 ${dump.nodes.length} · 관계 ${dump.rels.length} → ${path.relative(REPO, backupPath)}`);
+    log(`      원본 대조: 노드수 ${comparison.nodeCount.match ? '일치' : '불일치'} · 관계수 ${comparison.relCount.match ? '일치' : '불일치'} · 이름집합 ${comparison.nodeNamesIdentical ? '동일' : '상이'} · 관계유형집합 ${comparison.relTypesIdentical ? '동일' : '상이'}`);
+
+    // ── (B) 골든 픽스처 1회차 ──
+    log(`[2/4] 골든 픽스처 캡처 (${CASES.length}케이스, 1회차)...`);
+    const pass1 = [];
+    for (const c of CASES) {
+      const r = await runSearch(session, { keywords: c.keywords });
+      pass1.push({ ...c, ...digest(r) });
+    }
+
+    // ── 결정론 검증 (2회차) ──
+    log('[3/4] 결정론 검증 (2회차 실행 후 완전 비교)...');
+    const drift = [];
+    for (let i = 0; i < CASES.length; i += 1) {
+      const r = await runSearch(session, { keywords: CASES[i].keywords });
+      const a = JSON.stringify(digest(r));
+      const b = JSON.stringify({
+        seeds: pass1[i].seeds,
+        unmatched: pass1[i].unmatched,
+        layer1: pass1[i].layer1,
+        ftWarning: pass1[i].ftWarning,
+      });
+      if (a !== b) drift.push(CASES[i].id);
+    }
+    if (drift.length > 0) {
+      console.error(`✗ 결정론 위반 — 두 실행 결과가 다름: ${drift.join(', ')}`);
+      process.exitCode = 1;
+      return;
+    }
+    log(`      ✓ ${CASES.length}/${CASES.length} 케이스 2회 실행 완전 일치`);
+
+    // ── T2 원점수 분포 (단일 키워드만) ──
+    log('[4/4] T2 원점수 분포 캡처 (점수 하한 도입 전 기준선)...');
+    const t2 = {};
+    for (const c of CASES.filter((x) => x.keywords.length === 1)) {
+      t2[c.keywords[0]] = await t2Probe(session, c.keywords[0]);
+    }
+
+    mkdirSync(path.dirname(FIXTURE_FILE), { recursive: true });
+    writeFileSync(
+      FIXTURE_FILE,
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          capturedStamp: STAMP,
+          purpose: '유지보수 M2(질문 원문 앵커 복원 + T2 점수 하한 50%) 적용 전 기준선. M4 재판정에서 이 파일과 대조한다.',
+          graphSnapshot: {
+            nodeCount: dump.nodes.length,
+            relCount: dump.rels.length,
+            relTypeCount: new Set(dump.rels.map((r) => r.type)).size,
+          },
+          comparison,
+          determinism: { passes: 2, identical: true, caseCount: CASES.length },
+          cases: pass1,
+          t2RawScores: t2,
+        },
+        null,
+        2,
+      )}\n`,
+      'utf8',
+    );
+    log(`      → ${path.relative(REPO, FIXTURE_FILE)}`);
+
+    // 요약
+    const hit = pass1.filter((c) => c.seeds.length > 0).length;
+    log('\n──────────── 요약 ────────────');
+    log(`시드 적중 케이스 : ${hit}/${CASES.length}`);
+    log(`전건 미적중      : ${pass1.filter((c) => c.seeds.length === 0).map((c) => `${c.id}(${c.keywords.join('+')})`).join(', ') || '없음'}`);
+  } finally {
+    await session.close();
+    await closeDriver();
+  }
+}
+
+await main();
