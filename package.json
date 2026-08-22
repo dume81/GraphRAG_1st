@@ -2,8 +2,15 @@
   "name": "graphrag-1st",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.12" },
-  "workspaces": ["shared", "pipeline", "mcp-server", "visualization-3d"],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "workspaces": [
+    "shared",
+    "pipeline",
+    "mcp-server",
+    "visualization-3d"
+  ],
   "scripts": {
     "setup": "node scripts/setup.js",
     "dev:all": "npm run dev:full -w visualization-3d",
@@ -13,7 +20,8 @@
     "mcp:inspect": "npx -y @modelcontextprotocol/inspector node mcp-server/src/index.js",
     "mcp:smoke": "npx -y @modelcontextprotocol/inspector --cli node mcp-server/src/index.js --method tools/list",
     "lint": "eslint shared pipeline mcp-server scripts && npm run lint -w visualization-3d",
-    "test": "npm test --workspaces --if-present"
+    "test": "npm test --workspaces --if-present",
+    "hub:e2e": "node scripts/hub-e2e.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.30.0",

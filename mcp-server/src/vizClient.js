@@ -23,7 +23,16 @@ export async function pushToHub(apiPath, payload) {
       signal: controller.signal,
     });
     if (res.status === 404) {
-      return { hubUp: true, connected: 0, delivered: false, note: '허브에 하이라이트 수신 라우트가 아직 없습니다(슬라이스 2 예정) — 검색·답변은 정상 동작' };
+      // 2026-08-22 정정: 이전 문구는 수신 라우트가 아직 없는 과도기를 안내했다.
+      // 라우트 3종은 슬라이스 1에서 이미 구현·실왕복 검증됐으므로(`npm run hub:e2e` 8/8),
+      // 지금 404가 나면 원인이 전혀 다르다 — 대개 옛 서버가 떠 있거나 포트가 어긋난 것이다.
+      // 낡은 안내는 사용자를 엉뚱한 곳으로 보낸다(M3에서 고친 "틀린 안내"와 같은 유형).
+      return {
+        hubUp: true,
+        connected: 0,
+        delivered: false,
+        note: `허브는 응답했지만 ${apiPath} 경로가 없습니다 — 옛 시각화 서버가 떠 있거나 VIZ_SERVER_URL이 다른 포트를 가리킵니다. npm run dev:all을 재기동하세요. (검색·답변은 정상 동작)`,
+      };
     }
     if (!res.ok) {
       return { hubUp: true, connected: 0, delivered: false, note: `허브 응답 오류(HTTP ${res.status}) — 검색·답변은 정상 동작` };

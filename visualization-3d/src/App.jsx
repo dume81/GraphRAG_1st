@@ -143,8 +143,16 @@ function KnowledgeGraph() {
           },
         };
       }).then((status) => {
-        if (status === 'replaced') setQueryHighlight(null);
-        else if (status === 'failed') setChannelNotice('검수용 그래프 표시에 실패했습니다 — 데이터 검증 오류 (챗에서 재시도하세요).');
+        if (status === 'replaced') {
+          setQueryHighlight(null);
+          // 낡은 안내 소거 (2026-08-22 슬라이스 2 브라우저 실왕복에서 발견).
+          // channelNotice는 "왜 화면이 바뀌었는지"를 설명한다. 검수용 그래프로 교체되면
+          // 직전의 "검색 하이라이트를 위해 Neo4j 그래프로 전환했습니다"는 **사실이 아니게 된다** —
+          // 실측에서 검수 파일명과 그 문구가 화면에 동시에 떠 서로 모순된 안내를 보였다.
+          setChannelNotice(null);
+        } else if (status === 'failed') {
+          setChannelNotice('검수용 그래프 표시에 실패했습니다 — 데이터 검증 오류 (챗에서 재시도하세요).');
+        }
       });
       return;
     }
