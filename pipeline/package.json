@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./generate": "./src/generate/index.js",
+    "./review": "./src/review/index.js",
     "./crawl": "./src/crawl/index.js",
     "./extract": "./src/extract/index.js",
     "./inject": "./src/inject/index.js",

@@ -19,6 +19,7 @@ import { sanitizeWindowsName, buildStem } from '@bibliomind/shared/naming';
 import { normalizeUrl } from '@bibliomind/shared/urlNormalize';
 import { sha16 } from '@bibliomind/shared/normalize';
 import { atomicWriteFile } from '@bibliomind/shared/atomicWrite';
+import { isoKst } from '@bibliomind/shared/datetime';
 import {
   loadLedger, saveLedger, getEntry, upsertEntry,
   shouldSkip, findByFinalHash, webKey, STATUS,
@@ -126,14 +127,6 @@ function batchStamp(now) {
   const p = (n) => String(n).padStart(2, '0');
   return `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}`
     + `${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
-}
-
-/** ISO 8601 +09:00 — 프론트매터 규약(§2.4.3). */
-function isoKst(now) {
-  const p = (n) => String(n).padStart(2, '0');
-  const kst = new Date(now.getTime() + (9 * 60 + now.getTimezoneOffset()) * 60000);
-  return `${kst.getFullYear()}-${p(kst.getMonth() + 1)}-${p(kst.getDate())}`
-    + `T${p(kst.getHours())}:${p(kst.getMinutes())}:${p(kst.getSeconds())}+09:00`;
 }
 
 /**

@@ -6,7 +6,7 @@
 
 import { z } from 'zod';
 import { generateKg, formatGenerateSummary, LIMIT_DEFAULT } from '@bibliomind/pipeline/generate';
-import { buildSummary } from './_summary.js';
+import { buildSummary, toolContent } from './_summary.js';
 
 /**
  * @param {import('@modelcontextprotocol/sdk/server/mcp.js').McpServer} server
@@ -51,12 +51,15 @@ export function registerKgGenerate(server) {
           force: args?.force ?? false,
         });
       } catch (err) {
-        return buildSummary({
-          status: '실패',
-          lines: [`생성을 시작하지 못했습니다 — ${err.message}`],
-          next: '인자를 확인한 뒤 다시 실행하세요.',
-          data: { error: err.message },
-        });
+        return toolContent(
+          buildSummary({
+            tool: 'kg_generate',
+            status: '실패',
+            lines: [`생성을 시작하지 못했습니다 — ${err.message}`],
+            next: '인자를 확인한 뒤 다시 실행하세요.',
+          }),
+          { error: err.message },
+        );
       }
 
       const status = result.failed === 0 && result.generated > 0
@@ -68,12 +71,15 @@ export function registerKgGenerate(server) {
           ? 'review_list로 검수 대기 목록을 확인하세요.'
           : 'Input 폴더에 자료가 있는지, 이미 생성된 자료인지 확인하세요(force로 재생성 가능).';
 
-      return buildSummary({
-        status,
-        lines: formatGenerateSummary(result).split('\n'),
-        next,
-        data: result,
-      });
+      return toolContent(
+        buildSummary({
+          tool: 'kg_generate',
+          status,
+          lines: formatGenerateSummary(result).split('\n'),
+          next,
+        }),
+        result,
+      );
     },
   );
 }

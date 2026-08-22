@@ -16,6 +16,7 @@ import { kgFileName } from '@bibliomind/shared/naming';
 import { renderSchema, injectSchema } from '@bibliomind/shared/renderSchema';
 import { validateKgSchema } from '@bibliomind/shared/kgSchemaValidate';
 import { atomicWriteFile, atomicWriteJson } from '@bibliomind/shared/atomicWrite';
+import { isoKst } from '@bibliomind/shared/datetime';
 import { resolveEngine, otherEngine } from './resolveEngine.js';
 import * as codexEngine from './engines/codex.js';
 import * as claudeEngine from './engines/claude.js';
@@ -210,7 +211,7 @@ export async function generateKg(options = {}) {
 
 /** 파일 1건 처리 — 한도 전환과 bad_output 교정 재호출 1회를 담당한다. */
 async function generateOne(ctx) {
-  const { prompt, stem, current, failover, enginesImpl, spawnImpl, timeoutMs, cwd, schema, paths } = ctx;
+  const { prompt, stem, file, current, failover, enginesImpl, spawnImpl, timeoutMs, cwd, schema, paths } = ctx;
   let engine = current;
   let switchedTo = null;
   let corrected = false;
@@ -237,12 +238,25 @@ async function generateOne(ctx) {
 
     if (verdict.ok) {
       const doc = verdict.doc ?? parsed.doc;
+      const newTypes = verdict.newTypes ?? { node_labels: [], relationships: [] };
+      // meta 스탬프 (§2.2) — **파이프라인이 찍는다**. 엔진에게 맡기면 값을 지어낼 수 있고,
+      // meta.engine은 "실제로 생성한 엔진"이라 한도 전환 후에는 우리만 알 수 있다(§1.4-7).
+      // schema_version은 신규 유형 등재 **전** 기준이다(§2.2 규약).
+      doc.meta = {
+        input_file: file,
+        schema_version: Number(schema.schema_version ?? 1),
+        engine,
+        generated_at: isoKst(),
+        ...(newTypes.node_labels.length > 0 || newTypes.relationships.length > 0
+          ? { new_types: newTypes }
+          : {}),
+      };
       const out = kgFileName(stem);
       await atomicWriteFile(path.join(paths.generated, out), `${JSON.stringify(doc, null, 2)}\n`);
       return {
         ok: true, engine, switchedTo, out, corrected,
         nodes: doc.nodes?.length ?? 0, rels: doc.relationships?.length ?? 0,
-        newTypes: verdict.newTypes ?? { node_labels: [], relationships: [] },
+        newTypes,
       };
     }
 
