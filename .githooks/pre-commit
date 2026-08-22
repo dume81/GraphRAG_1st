@@ -21,8 +21,12 @@ if npm test >/tmp/bm-precommit-test.log 2>&1; then
   printf '통과\n'
 else
   printf '실패\n\n'
-  tail -30 /tmp/bm-precommit-test.log
-  printf '\n[pre-commit] 커밋을 중단합니다 — 위 테스트를 먼저 고치세요.\n'
+  # tail은 쓰지 않는다 — 워크스페이스가 여러 개라 마지막 30줄이 "통과한 다른 패키지"인
+  # 경우가 많다(2026-08-22 실측: 깨진 곳은 mcp-server인데 시각화 191건 통과 화면만 나왔다).
+  # 실패 지점만 뽑는다.
+  grep -aE 'FAIL|AssertionError|×|✗|Tests .*failed|Test Files .*failed' /tmp/bm-precommit-test.log | head -20
+  printf '\n  전체 출력: /tmp/bm-precommit-test.log\n'
+  printf '[pre-commit] 커밋을 중단합니다 — 위 테스트를 먼저 고치세요.\n'
   exit 1
 fi
 
