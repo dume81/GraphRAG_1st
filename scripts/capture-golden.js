@@ -7,7 +7,10 @@
 // 결정론 검증: 모든 케이스를 2회 실행해 완전 일치를 확인한다(불일치 시 비정상 종료).
 // 주의: MCP 왕복 없이 searchEngine을 직접 호출하므로 data/runtime/last-searches.json(5건 롤링)을 오염시키지 않는다.
 //
-// 사용법:  node scripts/capture-golden.mjs [--stamp YYYYMMDDTHHmmss]
+// 골든 픽스처는 2패스로 뜬다: 패스 A = question 없음(현행 폴백 증거) / 패스 B = 전건 question 부여(적중 경로 무개입 오라클).
+//
+// 사용법:  node scripts/capture-golden.js [--stamp YYYYMMDDTHHmmss] [--out <REPO 기준 상대경로>]
+//          --out 미지정 시 mcp-server/fixtures/golden-searches.json 을 덮어쓴다(개선 전 기준선 보호를 위해 M4 재캡처는 반드시 --out 사용).
 
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -20,7 +23,10 @@ import { nameKey } from '../shared/src/normalize.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 const EXAMPLE_FILE = path.join(REPO, 'examples', 'KG_Demon Slayer_Draft_01.json');
-const FIXTURE_FILE = path.join(REPO, 'mcp-server', 'fixtures', 'golden-searches.json');
+const outArg = process.argv.indexOf('--out');
+const FIXTURE_FILE = outArg > -1
+  ? path.resolve(REPO, process.argv[outArg + 1]) // REPO 기준 — cwd 기준 경로 금지
+  : path.join(REPO, 'mcp-server', 'fixtures', 'golden-searches.json');
 const BACKUP_DIR = path.join(REPO, 'data', 'backups');
 
 const stampArg = process.argv.indexOf('--stamp');
@@ -60,12 +66,28 @@ const CASES = [
   { id: 'M05', keywords: ['네즈코', '도깨비'], note: 'B2' },
 ];
 
+/** 손상 프로브의 실사고 재현 문장. CASES에 넣으면 픽스처 케이스 객체가 바뀌므로 분리한다. */
+const PROBE_QUESTIONS = {
+  S19: '일륜도가 뭐야?',
+  S20: '혈귀가 뭐야?',
+};
+
+/** 앵커 패스 질문 — 손상 프로브는 실사고 문장, 나머지는 키워드를 축자 포함(가드4로 복원 무발화). */
+function anchorQuestion(c) {
+  return PROBE_QUESTIONS[c.id] ?? `${c.keywords.join('와 ')}에 대해 알려줘.`;
+}
+
 const sortedKgids = (arr) => arr.map((x) => x.kgid).filter(Boolean).sort();
 
 /** 픽스처에 담을 결정론적 요약으로 축약한다(휘발 필드 제외). */
 function digest(result) {
   return {
-    seeds: result.seeds.map((s) => ({ keyword: s.keyword, tier: s.tier, matched: [...s.matched].sort() })),
+    seeds: result.seeds.map((s) => ({
+      keyword: s.keyword,
+      tier: s.tier,
+      ...(s.restoredFrom ? { restoredFrom: s.restoredFrom } : {}),
+      matched: [...s.matched].sort(),
+    })),
     unmatched: [...result.unmatched].sort(),
     layer1: {
       nodeCount: result.nodes.length,
@@ -179,34 +201,45 @@ async function main() {
     log(`      노드 ${dump.nodes.length} · 관계 ${dump.rels.length} → ${path.relative(REPO, backupPath)}`);
     log(`      원본 대조: 노드수 ${comparison.nodeCount.match ? '일치' : '불일치'} · 관계수 ${comparison.relCount.match ? '일치' : '불일치'} · 이름집합 ${comparison.nodeNamesIdentical ? '동일' : '상이'} · 관계유형집합 ${comparison.relTypesIdentical ? '동일' : '상이'}`);
 
-    // ── (B) 골든 픽스처 1회차 ──
-    log(`[2/4] 골든 픽스처 캡처 (${CASES.length}케이스, 1회차)...`);
+    // ── (B) 골든 픽스처 1회차 — 2패스 ──
+    log(`[2/4] 골든 픽스처 캡처 (${CASES.length}케이스 × 2패스, 1회차)...`);
+    // (B-1) 패스 A: question 없음 — 완료조건 5(부재 시 무해 폴백)의 증거
     const pass1 = [];
     for (const c of CASES) {
       const r = await runSearch(session, { keywords: c.keywords });
       pass1.push({ ...c, ...digest(r) });
     }
+    // (B-2) 앵커 패스: 전건 question 부여 — 완료조건 4(적중 경로 무개입)의 오라클
+    const anchoredPass = [];
+    for (const c of CASES) {
+      const q = anchorQuestion(c);
+      const r = await runSearch(session, { keywords: c.keywords, question: q });
+      anchoredPass.push({ id: c.id, question: q, ...digest(r) });
+    }
 
-    // ── 결정론 검증 (2회차) ──
+    // ── 결정론 검증 (2회차 — 두 패스 모두) ──
     log('[3/4] 결정론 검증 (2회차 실행 후 완전 비교)...');
     const drift = [];
-    for (let i = 0; i < CASES.length; i += 1) {
-      const r = await runSearch(session, { keywords: CASES[i].keywords });
-      const a = JSON.stringify(digest(r));
-      const b = JSON.stringify({
-        seeds: pass1[i].seeds,
-        unmatched: pass1[i].unmatched,
-        layer1: pass1[i].layer1,
-        ftWarning: pass1[i].ftWarning,
+    const same = (result, prev) =>
+      JSON.stringify(digest(result)) ===
+      JSON.stringify({
+        seeds: prev.seeds,
+        unmatched: prev.unmatched,
+        layer1: prev.layer1,
+        ftWarning: prev.ftWarning,
       });
-      if (a !== b) drift.push(CASES[i].id);
+    for (let i = 0; i < CASES.length; i += 1) {
+      const rA = await runSearch(session, { keywords: CASES[i].keywords });
+      if (!same(rA, pass1[i])) drift.push(`A:${CASES[i].id}`);
+      const rB = await runSearch(session, { keywords: CASES[i].keywords, question: anchorQuestion(CASES[i]) });
+      if (!same(rB, anchoredPass[i])) drift.push(`B:${CASES[i].id}`);
     }
     if (drift.length > 0) {
       console.error(`✗ 결정론 위반 — 두 실행 결과가 다름: ${drift.join(', ')}`);
       process.exitCode = 1;
       return;
     }
-    log(`      ✓ ${CASES.length}/${CASES.length} 케이스 2회 실행 완전 일치`);
+    log(`      ✓ ${CASES.length}케이스 × 2패스 전건 2회 실행 완전 일치`);
 
     // ── T2 원점수 분포 (단일 키워드만) ──
     log('[4/4] T2 원점수 분포 캡처 (점수 하한 도입 전 기준선)...');
@@ -229,8 +262,9 @@ async function main() {
             relTypeCount: new Set(dump.rels.map((r) => r.type)).size,
           },
           comparison,
-          determinism: { passes: 2, identical: true, caseCount: CASES.length },
+          determinism: { passes: 2, identical: true, caseCount: CASES.length, anchoredCaseCount: anchoredPass.length },
           cases: pass1,
+          anchoredCases: anchoredPass,
           t2RawScores: t2,
         },
         null,
@@ -243,8 +277,12 @@ async function main() {
     // 요약
     const hit = pass1.filter((c) => c.seeds.length > 0).length;
     log('\n──────────── 요약 ────────────');
-    log(`시드 적중 케이스 : ${hit}/${CASES.length}`);
-    log(`전건 미적중      : ${pass1.filter((c) => c.seeds.length === 0).map((c) => `${c.id}(${c.keywords.join('+')})`).join(', ') || '없음'}`);
+    const hitB = anchoredPass.filter((c) => c.seeds.length > 0).length;
+    log(`시드 적중 케이스 : 패스 A ${hit}/${CASES.length} · 패스 B ${hitB}/${CASES.length}`);
+    log(`패스 A 미적중    : ${pass1.filter((c) => c.seeds.length === 0).map((c) => `${c.id}(${c.keywords.join('+')})`).join(', ') || '없음'}`);
+    log(`패스 B 미적중    : ${anchoredPass.filter((c) => c.seeds.length === 0).map((c) => c.id).join(', ') || '없음'}`);
+    const restored = anchoredPass.flatMap((c) => c.seeds.filter((s) => s.restoredFrom).map((s) => `${c.id}:${s.restoredFrom}→${s.keyword}`));
+    log(`패스 B 복원 발화 : ${restored.join(', ') || '없음'}`);
   } finally {
     await session.close();
     await closeDriver();

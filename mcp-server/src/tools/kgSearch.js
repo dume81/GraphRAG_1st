@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { dataPaths } from '@bibliomind/shared/paths';
 import { buildSummary, toolContent } from './_summary.js';
 import { getReadSession, classifyNeo4jError } from '../lib/neo4jClient.js';
-import { runSearch, pickSummary, NODE_LIMIT_DEFAULT, NODE_LIMIT_MAX, HOPS_DEFAULT, HOPS_MAX } from '../lib/searchEngine.js';
+import { runSearch, pickSummary, SEEDS_MIN_SCORE_RATIO, NODE_LIMIT_DEFAULT, NODE_LIMIT_MAX, HOPS_DEFAULT, HOPS_MAX } from '../lib/searchEngine.js';
 import { recordSearch } from '../lib/lastSearches.js';
 import { pushToHub } from '../vizClient.js';
 
@@ -69,7 +69,10 @@ export function registerKgSearch(server) {
       inputSchema: {
         keywords: z.array(z.string().min(1)).max(8).optional()
           .describe('질문 속 엔티티 이름의 기본형 1~8개 (필수 — 누락 시 재호출 안내가 반환된다)'),
-        question: z.string().optional().describe('원문 질문 — 3D 앱 상태 표시·로그용'),
+        question: z.string().optional().describe(
+          '사용자가 입력한 문장 그대로 — 요약·재작성·번역·접두어 부착 금지. '
+          + '키워드 손상 자동 재검색의 유일한 대조 기준이자 3D 앱 상태 표시·로그에 쓰인다. 가급적 항상 전달하라.',
+        ),
         hops: z.number().int().min(1).max(HOPS_MAX).optional().describe('확장 깊이 (기본 1, 최대 2)'),
         limit_nodes: z.number().int().min(1).max(NODE_LIMIT_MAX).optional().describe('1층 노드 상한 (기본 80, 최대 150)'),
       },
@@ -95,6 +98,7 @@ export function registerKgSearch(server) {
         session = getReadSession();
         result = await runSearch(session, {
           keywords,
+          question,
           hops: hops ?? HOPS_DEFAULT,
           limitNodes: limitNodes ?? NODE_LIMIT_DEFAULT,
         });
@@ -117,6 +121,16 @@ export function registerKgSearch(server) {
       const searchId = newSearchId();
       const buildId = readBuildId();
       const ts = new Date().toISOString();
+
+      // T2 점수 하한에 잘린 후보 관측 로그 — stdout 금지 철칙에 따라 stderr 한 줄 JSON.
+      // 재조정 데이터셋 추출: grep 'seed-floor' | sed 's/^.*seed-floor //' | jq
+      if (result.seedFloorCuts.length > 0) {
+        console.error(`[bibliomind] seed-floor ${JSON.stringify({
+          searchId,
+          ratio: SEEDS_MIN_SCORE_RATIO,
+          cuts: result.seedFloorCuts,
+        })}`);
+      }
 
       // runtime 기록 (§6.3 단계 4 — 재시작·이중 클라이언트에서도 인용 검증 성립)
       recordSearch({
@@ -150,6 +164,7 @@ export function registerKgSearch(server) {
         buildId,
         seeds: result.seeds,
         unmatched: result.unmatched,
+        ...(result.seedFloorCuts.length > 0 ? { seedFloorCuts: result.seedFloorCuts } : {}),
         nodes: result.nodes.map((n) => ({
           a: n.a, name: n.name, label: n.label,
           hop: n.priority === 0 ? 0 : n.priority === 1 ? 'path' : n.priority - 1,
@@ -168,6 +183,7 @@ export function registerKgSearch(server) {
       const seedCount = result.seeds.reduce((sum, s) => sum + s.matched.length, 0);
       const lines = [
         `시드 ${seedCount}건(${result.seeds.map((s) => `${s.keyword}:${s.tier}`).join(', ') || '없음'}) · 1층 노드 ${result.nodes.length}·관계 ${result.rels.length}`,
+        ...restorationLines(result.seeds), // 복원 0건이면 빈 배열 — 현행 문구와 바이트 동일
       ];
       if (result.unmatched.length > 0) lines.push(`그래프에 없는 키워드: ${result.unmatched.join(', ')}`);
       if (seedCount === 0) {
@@ -191,4 +207,26 @@ export function registerKgSearch(server) {
       );
     },
   );
+}
+
+/**
+ * 교정(재검색) 사실 공개 줄 — §6.2.3. 순수 함수(테스트 대상).
+ *
+ * 알고리즘이 실제로 아는 것은 ①원 키워드가 세 계층 모두 미적중 ②question 안에 자모 1개만
+ * 다른 문자열이 유일하게 하나 있었다 — 둘뿐이다. "오타를 교정했다"는 확정형 단언은 이
+ * 지식을 넘어서므로 쓰지 않는다. 전역 시드 절단으로 근거가 0건이 된 복원도 보고하지 않는다.
+ *
+ * @param {Array<{ keyword: string, restoredFrom?: string, matched: string[] }>} seeds
+ * @returns {string[]}
+ */
+export function restorationLines(seeds) {
+  const restored = seeds.filter((s) => s.restoredFrom && s.matched.length > 0);
+  if (restored.length === 0) return [];
+  const detail = restored
+    .map((s) => `'${s.restoredFrom}'는 그래프에 없어, 이 호출의 question에서 자모 1개만 다른 '${s.keyword}'로 다시 검색함`)
+    .join(' / ');
+  return [
+    `키워드 자동 재검색 ${restored.length}건: ${detail} (자동 추정 — 확정된 오타 판정이 아니다)`,
+    '답변 본문에 이 재검색 사실을 밝혀라 — 추출한 키워드가 질문 표기와 달라 질문 쪽 표기로 다시 검색했다. 사용자가 실제로 쓴 표기와 다르면 그렇게 지적하라.',
+  ];
 }

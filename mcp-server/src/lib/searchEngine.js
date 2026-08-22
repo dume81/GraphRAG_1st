@@ -198,11 +198,88 @@ function recordToNode(record, priority, score) {
 }
 
 /**
- * 검색 실행 — 시드 워터폴 + k-hop + 최단경로 + 1층 조립 + 별칭 (§6.3 단계 2~4).
- * @param {import('neo4j-driver').Session} session 읽기 전용 세션
- * @param {{ keywords: string[], hops?: number, limitNodes?: number }} args
+ * 키워드 1개의 시드 워터폴(T1 → T2 → T3) — §6.2.3.
+ * @param {import('neo4j-driver').Session} session
+ * @param {string} keyword
+ * @param {boolean} ftOk full-text 가용 여부(루프 전 1회 판정값)
+ * @param {{ allowT3?: boolean }} [options] allowT3=false면 T3 CONTAINS 폴백을 건너뛴다(앵커 복원 재조회 전용)
+ * @returns {Promise<{ tier: string|null, records: import('neo4j-driver').Record[], floorCuts: object[] }>}
  */
-export async function runSearch(session, { keywords, hops = HOPS_DEFAULT, limitNodes = NODE_LIMIT_DEFAULT }) {
+async function matchKeyword(session, keyword, ftOk, { allowT3 = true } = {}) {
+  const kwNorm = nameKey(keyword);
+  let tier = null;
+  let records = [];
+  const floorCuts = [];
+
+  const t1 = await session.run(
+    `MATCH (n:RKEntity) WHERE n.name_key = $kw RETURN ${NODE_RETURN}, 1.0 AS score LIMIT $lim`,
+    { kw: kwNorm, lim: neo4jInt(SEEDS_PER_KEYWORD) },
+  );
+  if (t1.records.length > 0) {
+    tier = 'T1';
+    records = t1.records;
+  } else if (ftOk) {
+    try {
+      const t2 = await session.run(
+        `CALL db.index.fulltext.queryNodes('kg_fulltext', $q) YIELD node, score
+         WITH node AS n, score RETURN ${NODE_RETURN}, score LIMIT $lim`,
+        { q: escapeLucene(kwNorm), lim: neo4jInt(SEEDS_PER_KEYWORD) },
+      );
+      // 점수 하한 — 그 키워드의 T2 1위 대비 비율(§6.3 단계 2).
+      // tier 확정보다 **먼저** 적용해 kept가 비면 T3로 자연 강등되게 한다.
+      // 1위는 records[0]이 아니라 명시적 max로 구한다 — 프로시저의 정렬 보장에 의존하지 않기 위함.
+      // ※ 상위 5건 절단(LIMIT)은 여전히 프로시저 반환 순서에 의존한다. 6건 이상 반환하는
+      //   키워드가 생기면 ORDER BY 명시를 검토할 것(슬라이스 2 관찰 항목).
+      const t2Top = t2.records.reduce((max, r) => Math.max(max, Number(r.get('score'))), 0);
+      const floor = t2Top * SEEDS_MIN_SCORE_RATIO;
+      const kept = [];
+      for (const r of t2.records) {
+        const raw = Number(r.get('score'));
+        if (raw >= floor) {
+          kept.push(r);
+        } else {
+          floorCuts.push({
+            keyword,
+            name: r.get('name'),
+            kgid: r.get('kgid'),
+            score: raw,
+            topScore: t2Top,
+            ratio: Number((raw / t2Top).toFixed(4)),
+          });
+        }
+      }
+      // 비율 하한에서는 1위 자신의 비율이 1.0이라 kept가 비지 않는다. 이 분기 형태는
+      // **절대 하한으로 바꾸는 순간 발화**하는 T3 폴백 보존 장치다 — 형태를 바꾸지 말 것.
+      if (kept.length > 0) {
+        tier = 'T2';
+        records = kept;
+      }
+    } catch {
+      fulltextAvailable = false; // 인덱스 소실 등 — T3 폴백으로 강등
+    }
+  }
+  if (records.length === 0 && allowT3) {
+    const t3 = await session.run(
+      `MATCH (n:RKEntity)
+       WHERE n.name_key CONTAINS $kw OR ($rev AND $kw CONTAINS n.name_key)
+       RETURN ${NODE_RETURN}, 0.5 AS score LIMIT $lim`,
+      { kw: kwNorm, rev: kwNorm.length >= 4, lim: neo4jInt(SEEDS_PER_KEYWORD) },
+    );
+    if (t3.records.length > 0) {
+      tier = 'T3';
+      records = t3.records;
+    }
+  }
+  return { tier, records, floorCuts };
+}
+
+/**
+ * 검색 실행 — 시드 워터폴 + 앵커 복원 + k-hop + 최단경로 + 1층 조립 + 별칭 (§6.3 단계 2~4).
+ * @param {import('neo4j-driver').Session} session 읽기 전용 세션
+ * @param {{ keywords: string[], question?: string|null, hops?: number, limitNodes?: number }} args
+ *   question: 도구가 받은 질문 문자열. 미전달이면 앵커 복원이 동작하지 않는다(현행 동작).
+ */
+export async function runSearch(session, { keywords, question, hops = HOPS_DEFAULT, limitNodes = NODE_LIMIT_DEFAULT }) {
   const k = Math.min(Math.max(1, hops), HOPS_MAX);
   const limit = Math.min(Math.max(1, limitNodes), NODE_LIMIT_MAX);
   const kws = keywords.slice(0, KEYWORDS_MAX);
@@ -211,50 +288,35 @@ export async function runSearch(session, { keywords, hops = HOPS_DEFAULT, limitN
   // ── 단계 2: 시드 매칭 (키워드별 워터폴, 상위 계층 매칭 시 하위 생략) ──
   const seedsByKeyword = [];
   const unmatched = [];
+  const seedFloorCuts = []; // 하한에 잘린 T2 후보 관측 로그(§6.3 단계 2)
   for (const keyword of kws) {
-    const kwNorm = nameKey(keyword);
-    let tier = null;
-    let records = [];
-    const t1 = await session.run(
-      `MATCH (n:RKEntity) WHERE n.name_key = $kw RETURN ${NODE_RETURN}, 1.0 AS score LIMIT $lim`,
-      { kw: kwNorm, lim: neo4jInt(SEEDS_PER_KEYWORD) },
-    );
-    if (t1.records.length > 0) {
-      tier = 'T1';
-      records = t1.records;
-    } else if (ftOk) {
-      try {
-        const t2 = await session.run(
-          `CALL db.index.fulltext.queryNodes('kg_fulltext', $q) YIELD node, score
-           WITH node AS n, score RETURN ${NODE_RETURN}, score LIMIT $lim`,
-          { q: escapeLucene(kwNorm), lim: neo4jInt(SEEDS_PER_KEYWORD) },
-        );
-        if (t2.records.length > 0) {
-          tier = 'T2';
-          records = t2.records;
+    let effective = keyword;
+    let restoredFrom = null;
+    const first = await matchKeyword(session, keyword, ftOk);
+    seedFloorCuts.push(...first.floorCuts);
+    let { tier, records } = first;
+    if (records.length === 0) {
+      // 앵커 복원 — 기존 워터폴이 완전히 소진된 뒤에만 실행한다(적중 경로 무개입 보장).
+      // 복원어는 T1→T2까지만 재조회한다(T3 CONTAINS는 복원어에 허용하지 않음 — 추측의 중첩 금지).
+      const anchored = pickAnchorCandidate(keyword, question);
+      if (anchored) {
+        const retry = await matchKeyword(session, anchored, ftOk, { allowT3: false });
+        seedFloorCuts.push(...retry.floorCuts.map((c) => ({ ...c, restoredFrom: keyword })));
+        if (retry.records.length > 0) {
+          effective = anchored;
+          restoredFrom = keyword;
+          tier = retry.tier;
+          records = retry.records;
         }
-      } catch {
-        fulltextAvailable = false; // 인덱스 소실 등 — T3 폴백으로 강등
       }
     }
     if (records.length === 0) {
-      const t3 = await session.run(
-        `MATCH (n:RKEntity)
-         WHERE n.name_key CONTAINS $kw OR ($rev AND $kw CONTAINS n.name_key)
-         RETURN ${NODE_RETURN}, 0.5 AS score LIMIT $lim`,
-        { kw: kwNorm, rev: kwNorm.length >= 4, lim: neo4jInt(SEEDS_PER_KEYWORD) },
-      );
-      if (t3.records.length > 0) {
-        tier = 'T3';
-        records = t3.records;
-      }
-    }
-    if (records.length === 0) {
-      unmatched.push(keyword);
+      unmatched.push(keyword); // 실패 시 원 키워드를 보존한다
     } else {
       seedsByKeyword.push({
-        keyword,
+        keyword: effective,
         tier,
+        restoredFrom,
         nodes: records.map((r) => recordToNode(r, 0, Number(r.get('score')))),
       });
     }
@@ -342,9 +404,11 @@ export async function runSearch(session, { keywords, hops = HOPS_DEFAULT, limitN
   // ── 단계 4: 1층 조립 + 별칭 ──
   const layer1 = assembleLayer1({ nodes: collectedNodes, rels: collectedRels, limitNodes: limit });
   const { nodes, rels, nodeAlias } = assignAliases(layer1);
+  // 복원이 없으면 restoredFrom 키 자체가 없다 — 개선 전 골든 픽스처와 바이트 동일을 보장한다.
   const seedsReport = seedsByKeyword.map((s) => ({
     keyword: s.keyword,
     tier: s.tier,
+    ...(s.restoredFrom ? { restoredFrom: s.restoredFrom } : {}),
     matched: s.nodes.map((n) => nodeAlias.get(n.kgid)).filter(Boolean),
   }));
 
@@ -354,6 +418,7 @@ export async function runSearch(session, { keywords, hops = HOPS_DEFAULT, limitN
     truncated: layer1.truncated,
     seeds: seedsReport,
     unmatched,
+    seedFloorCuts,
     ftWarning: ftOk ? null : 'full-text(cjk) 인덱스를 사용할 수 없어 T1+T3만으로 검색했습니다',
   };
 }
