@@ -20,6 +20,7 @@ import { getWriteSession } from '@bibliomind/shared/neo4jClient';
 import { atomicWriteJson } from '@bibliomind/shared/atomicWrite';
 import { isoKst } from '@bibliomind/shared/datetime';
 import { acquireLock } from '../lock.js';
+import { buildCanonicalIndex, canonicalize } from './canonicalize.js';
 
 /** 주입 배치 크기 (§4.3-8 — 필요 시 2,000까지 상향 여지). */
 export const INJECT_BATCH = 500;
@@ -38,30 +39,37 @@ const US = '\u001f'; // 이름에 등장할 수 없는 구분자 (§3.5)
  * 결과가 항상 같다 — 이것이 멱등성의 근거다.
  *
  * @param {{ file: string, doc: object }[]} docs 파일명 오름차순으로 정렬된 문서 목록
- * @returns {{ nodes: object[], rels: object[] }}
+ * @param {Map<string, {label: string, name: string}>} [canonicalIndex] 정본 엔티티 사전(§2.3.2 v2.8)
+ * @returns {{ nodes: object[], rels: object[], canonicalized: number }}
  */
-export function mergeReviewed(docs) {
+export function mergeReviewed(docs, canonicalIndex = new Map()) {
   const nodes = new Map(); // mergeKey → entry
   const rels = new Map(); // dedupeKey → entry
+  let canonicalized = 0;
 
   for (const { file, doc } of docs) {
     const inputFile = doc?.meta?.input_file ?? file.replace(/\.kg\.json$/, '.md');
     const kgidByLocalId = new Map();
 
     for (const node of doc.nodes) {
-      const key = nameKey(node.properties.name);
-      const mergeKey = `${node.label}${US}${key}`;
-      const kgid = nodeKgid(node.label, key);
+      // **정규화가 병합 키 계산보다 먼저 온다** — 갈라진 표기를 정본으로 바꾼 뒤에
+      // 키를 만들어야 같은 노드로 모인다(§2.3.2 v2.8).
+      const canon = canonicalize(canonicalIndex, node.label, node.properties.name);
+      if (canon.changed) canonicalized += 1;
+      const key = nameKey(canon.name);
+      const mergeKey = `${canon.label}${US}${key}`;
+      const kgid = nodeKgid(canon.label, key);
       kgidByLocalId.set(node.id, kgid);
 
       let entry = nodes.get(mergeKey);
       if (!entry) {
         entry = {
-          label: node.label,
+          label: canon.label,
           kgid,
           // 표시 이름은 **첫 등장 표기를 유지**한다(§2.3.1) — 병합 키는 정규화하지만 화면에
           // 보이는 이름까지 뭉개면 사용자가 자기 자료를 못 알아본다.
-          name: String(node.properties.name).normalize('NFC'),
+          // 단 사전이 정본을 지정했다면 그 이름을 쓴다 — 사람이 명시적으로 고른 표기다.
+          name: String(canon.name).normalize('NFC'),
           name_key: key,
           props: {},
           reviewed_files: new Set(),
@@ -102,6 +110,7 @@ export function mergeReviewed(docs) {
   return {
     nodes: [...nodes.values()].map(finalizeEntry),
     rels: [...rels.values()].map(finalizeEntry),
+    canonicalized,
   };
 }
 
@@ -247,14 +256,24 @@ export async function rebuildGraph(options = {}) {
         summary: `승인분 ${loaded.errors.length}건이 검증을 통과하지 못해 재빌드를 중단했습니다 — **DB는 건드리지 않았습니다.**`,
       };
     }
-    const merged = mergeReviewed(loaded.docs);
-    const pairs = similarNamePairs(merged.nodes);
     const schema = await readSchema(paths.schemaFile);
+    // 정본 엔티티 사전(§2.3.2 v2.8) — 사전이 잘못됐으면 **주입 전에** 멈춘다.
+    // 잘못된 사전은 멀쩡한 노드를 엉뚱한 곳으로 합쳐 버리므로 조용히 넘어가면 안 된다.
+    const canon = buildCanonicalIndex(schema);
+    if (canon.problems.length > 0) {
+      return {
+        ok: false, reason: 'invalid_canonical', errors: canon.problems,
+        summary: `정본 엔티티 사전에 문제가 ${canon.problems.length}건 있어 재빌드를 중단했습니다 — **DB는 건드리지 않았습니다.**`,
+      };
+    }
+    const merged = mergeReviewed(loaded.docs, canon.index);
+    const pairs = similarNamePairs(merged.nodes);
 
     const summary = {
       ok: true, buildId: makeBuildId(now), files: loaded.docs.length,
       nodes: merged.nodes.length, relationships: merged.rels.length,
       mergedNodes: countMerges(loaded.docs, merged),
+      canonicalized: merged.canonicalized,
       foreignNodes: 0, deleted: 0, verified: null,
       similarPairs: pairs.slice(0, SIMILAR_PAIR_LIMIT), similarPairTotal: pairs.length,
       constraints: 0, elapsedMs: 0, tookOverStaleLock: Boolean(lock.tookOver),
@@ -411,6 +430,7 @@ export function formatRebuildSummary(s) {
   ];
   if (s.deleted > 0) lines.push(`이전 세대 ${s.deleted}노드를 지우고 새로 넣었습니다(전체 재빌드).`);
   if (s.mergedNodes > 0) lines.push(`병합 ${s.mergedNodes}건 — 여러 자료에 같은 이름으로 나온 노드를 하나로 합쳤습니다.`);
+  if (s.canonicalized > 0) lines.push(`정본 정규화 ${s.canonicalized}건 — 갈라진 표기를 사전에 따라 정본으로 모았습니다(§2.3.2).`);
   if (s.verified && !s.verified.match) {
     lines.push(`⚠ 자기검증 불일치 — 넣으려던 ${s.nodes}·${s.relationships}, DB 실측 ${s.verified.nodes}·${s.verified.relationships}. 다시 실행하세요.`);
   }
