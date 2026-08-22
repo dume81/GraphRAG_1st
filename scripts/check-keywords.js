@@ -18,7 +18,12 @@ import { fileURLToPath } from 'node:url';
 import { pickAnchorCandidate, ANCHOR_MIN_KEYWORD_CHARS } from '../mcp-server/src/lib/searchEngine.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const FIXTURE = path.join(HERE, '..', 'mcp-server', 'fixtures', 'keyword-probes.json');
+const REPO = path.resolve(HERE, '..');
+
+const fixtureArg = process.argv.indexOf('--fixture');
+const FIXTURE = fixtureArg > -1
+  ? path.resolve(REPO, process.argv[fixtureArg + 1])
+  : path.join(REPO, 'mcp-server', 'fixtures', 'keyword-probes.json');
 
 const asJson = process.argv.includes('--json');
 
@@ -37,8 +42,66 @@ function inspectProbe(probe) {
   });
 }
 
+/**
+ * survey 모드 — 정답이 미리 정해지지 않은 새 판정 회차의 조사.
+ * known-answer 모드와 판정 규칙이 다르다: 손상 의심 자체는 실패가 아니다(런타임 복원이 살렸을 수 있다).
+ * **실패는 "손상 의심인데 복원도 안 됐고 시드도 0건"인 건**뿐이며, 그것이 거짓 부재 후보다.
+ */
+function surveyMain(fixture) {
+  const suspects = [];
+  for (const probe of fixture.probes) {
+    for (const row of inspectProbe(probe)) {
+      if (row.suspected === null) continue;
+      const restored = (probe.restoredFrom ?? []).includes(row.keyword);
+      const seedCount = probe.seedCount ?? null;
+      suspects.push({ ...row, restored, seedCount, seedTiers: probe.seedTiers ?? [], ts: probe.ts });
+    }
+  }
+  const tokens = fixture.probes.reduce((s, p) => s + p.keywords.length, 0);
+  // 복원됐거나 시드가 남았으면 결과에 해가 없다 — 관측 표본으로만 보고한다.
+  const falseAbsenceCandidates = suspects.filter((s) => !s.restored && (s.seedCount === 0 || s.seedCount === null));
+  const verdict = {
+    mode: 'survey',
+    probes: fixture.probes.length,
+    tokens,
+    suspects: suspects.length,
+    rescued: suspects.length - falseAbsenceCandidates.length,
+    falseAbsenceCandidates: falseAbsenceCandidates.length,
+    pass: falseAbsenceCandidates.length === 0,
+  };
+
+  if (asJson) {
+    console.log(JSON.stringify({ verdict, suspects, falseAbsenceCandidates }, null, 2));
+  } else {
+    console.log(`[check-keywords · survey] 프로브 ${verdict.probes}건 · 키워드 토큰 ${verdict.tokens}개 (수집 ${fixture.capturedAt ?? '?'}${fixture.since ? ` / --since ${fixture.since}` : ''})`);
+    console.log('');
+    if (suspects.length === 0) {
+      console.log('  손상 의심: 없음 — 이 회차에서 키워드 손상이 관측되지 않았다.');
+    } else {
+      console.log('  손상 의심:');
+      for (const s of suspects) {
+        const fate = s.restored
+          ? '런타임 복원됨 ✓'
+          : s.seedCount > 0 ? `복원 없이도 시드 ${s.seedCount}건 적중` : '복원 실패 · 시드 0건 ← 거짓 부재 후보';
+        console.log(`    "${s.keyword}" → "${s.suspected}"  [${fate}]`);
+        console.log(`        질문: ${JSON.stringify(s.question)}`);
+      }
+    }
+    console.log('');
+    console.log(verdict.pass
+      ? `  ✓ 거짓 부재 후보 0건 — 손상 의심 ${verdict.suspects}건 중 ${verdict.rescued}건은 복원 또는 적중으로 무해`
+      : `  ✗ 거짓 부재 후보 ${verdict.falseAbsenceCandidates}건 — Aura 직접 조회로 실재 여부를 확정할 것`);
+    for (const c of falseAbsenceCandidates) console.log(`      후보: "${c.keyword}" (질문 표기 "${c.suspected}")`);
+  }
+  process.exitCode = verdict.pass ? 0 : 1;
+}
+
 function main() {
   const fixture = JSON.parse(readFileSync(FIXTURE, 'utf8'));
+  if (fixture.mode === 'survey') {
+    surveyMain(fixture);
+    return;
+  }
   const rows = fixture.probes.flatMap(inspectProbe);
   const flagged = rows.filter((r) => r.suspected !== null);
 

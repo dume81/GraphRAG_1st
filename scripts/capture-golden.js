@@ -13,6 +13,7 @@
 //          --out 미지정 시 mcp-server/fixtures/golden-searches.json 을 덮어쓴다(개선 전 기준선 보호를 위해 M4 재캡처는 반드시 --out 사용).
 
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -30,7 +31,19 @@ const FIXTURE_FILE = outArg > -1
 const BACKUP_DIR = path.join(REPO, 'data', 'backups');
 
 const stampArg = process.argv.indexOf('--stamp');
-const STAMP = stampArg > -1 ? process.argv[stampArg + 1] : '20260822T000000';
+/** 기본값은 **실제 실행 시각**이다 — 하드코딩 stamp는 서로 다른 회차의 픽스처를 구별 불가능하게 만든다. */
+const STAMP = stampArg > -1
+  ? process.argv[stampArg + 1]
+  : new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '');
+
+/** 픽스처가 자기 출처를 증명하도록 캡처 시점 코드 버전을 함께 기록한다. */
+function gitHead() {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).trim();
+  } catch {
+    return null;
+  }
+}
 
 /**
  * 판정 21문에서 실제 사용된 키워드 + 손상 프로브 + 오탐 프로브.
@@ -255,7 +268,11 @@ async function main() {
         {
           schemaVersion: 1,
           capturedStamp: STAMP,
-          purpose: '유지보수 M2(질문 원문 앵커 복원 + T2 점수 하한 50%) 적용 전 기준선. M4 재판정에서 이 파일과 대조한다.',
+          purpose: outArg > -1
+            ? `${path.relative(REPO, FIXTURE_FILE)} — ${STAMP} 캡처. 개선 전 기준선은 mcp-server/fixtures/golden-searches.json이며 이 파일이 그 대조본이다.`
+            : '유지보수 M2(질문 원문 앵커 복원 + T2 점수 하한 50%) 적용 전 기준선. M4 재판정에서 이 파일과 대조한다.',
+          capturedAt: new Date().toISOString(),
+          gitHead: gitHead(),
           graphSnapshot: {
             nodeCount: dump.nodes.length,
             relCount: dump.rels.length,
