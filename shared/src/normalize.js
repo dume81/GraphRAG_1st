@@ -23,10 +23,14 @@ export function nameKey(name) {
 
 /**
  * sha256(UTF-8) 16진수 앞 16자.
+ *
+ * 원장 키(§2.4.4 — 정규화 URL·파일 내용 해시)도 같은 방식이므로 **export한다**
+ * (2026-08-22 슬라이스 3). 프로젝트 철칙상 정규화·해시는 이 모듈의 단일 구현만
+ * import하며 재구현하지 않는다.
  * @param {string} text
  * @returns {string}
  */
-function sha16(text) {
+export function sha16(text) {
   return createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16);
 }
 
