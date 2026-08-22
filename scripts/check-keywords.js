@@ -53,13 +53,19 @@ function surveyMain(fixture) {
     for (const row of inspectProbe(probe)) {
       if (row.suspected === null) continue;
       const restored = (probe.restoredFrom ?? []).includes(row.keyword);
-      const seedCount = probe.seedCount ?? null;
-      suspects.push({ ...row, restored, seedCount, seedTiers: probe.seedTiers ?? [], ts: probe.ts });
+      // **키워드 단위**로 본다. 호출 단위 seedCount로 판정하면 다중 키워드 호출에서
+      // 다른 키워드의 시드에 가려 손상 키워드의 미적중이 은폐된다(실측 재현: keywords=['네즈코','일륨도']
+      // → seedCount 5라서 '무해'로 통과했으나 '일륨도'는 unmatched에 있었다).
+      const unmatchedList = Array.isArray(probe.unmatched) ? probe.unmatched : null;
+      const missed = unmatchedList
+        ? unmatchedList.includes(row.keyword)
+        : (probe.seedCount ?? 0) === 0; // unmatched가 없는 낡은 픽스처용 폴백
+      suspects.push({ ...row, restored, missed, seedCount: probe.seedCount ?? null, seedTiers: probe.seedTiers ?? [], ts: probe.ts });
     }
   }
   const tokens = fixture.probes.reduce((s, p) => s + p.keywords.length, 0);
-  // 복원됐거나 시드가 남았으면 결과에 해가 없다 — 관측 표본으로만 보고한다.
-  const falseAbsenceCandidates = suspects.filter((s) => !s.restored && (s.seedCount === 0 || s.seedCount === null));
+  // 복원됐거나 그 키워드 자신이 시드를 얻었으면 결과에 해가 없다 — 관측 표본으로만 보고한다.
+  const falseAbsenceCandidates = suspects.filter((s) => !s.restored && s.missed);
   const verdict = {
     mode: 'survey',
     probes: fixture.probes.length,
@@ -82,7 +88,7 @@ function surveyMain(fixture) {
       for (const s of suspects) {
         const fate = s.restored
           ? '런타임 복원됨 ✓'
-          : s.seedCount > 0 ? `복원 없이도 시드 ${s.seedCount}건 적중` : '복원 실패 · 시드 0건 ← 거짓 부재 후보';
+          : s.missed ? '복원 실패 · 이 키워드 미적중 ← 거짓 부재 후보' : '이 키워드가 시드를 얻음(손상 무해)';
         console.log(`    "${s.keyword}" → "${s.suspected}"  [${fate}]`);
         console.log(`        질문: ${JSON.stringify(s.question)}`);
       }
