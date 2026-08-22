@@ -59,6 +59,12 @@ export function resolveQueryHighlight(message, renderData) {
     truncated: Boolean(message?.truncated),
     citation: message?.citation || { status: 'pending', submitted: 0, accepted: 0 },
     total,
+    // 수신 kgid 원본 — 진단 스냅샷(§7.9)이 "푸시된 집합"을 그대로 내보내기 위해 보관한다.
+    // 렌더 id 집합(layer1NodeIds 등)과 달리 현재 렌더 데이터에 없는 kgid도 그대로 남는다.
+    received: {
+      layer1: { nodeKgids: l1NodeKgids, relKgids: l1RelKgids },
+      layer2: { nodeKgids: toKgidList(layer2, 'nodeIds'), relKgids: toKgidList(layer2, 'relIds') },
+    },
   };
 
   if (total === 0) {
@@ -145,4 +151,56 @@ export function coverageNotice(resolved, filterActive) {
   if (!resolved || resolved.emptyResult || resolved.matched >= resolved.total) return null;
   const hint = filterActive ? '필터 해제' : '그래프 새로고침';
   return `검색 결과 ${resolved.total}개 중 ${resolved.matched}개 표시 중 — ${hint} 권장`;
+}
+
+/**
+ * 하이라이트 상태 진단 스냅샷 (§7.9) — 판정 항목 ④를 육안이 아니라 기계로 대조하기 위한
+ * 읽기 전용 계약. **렌더링에는 일절 관여하지 않는다** — 화면은 이 값을 읽지 않으며,
+ * 이 함수를 지워도 3상태 표시는 그대로 동작해야 한다.
+ *
+ * `layer1`(수신)과 `rendered.layer1`(실제로 그렇게 그려지는 것)이 다른 것은 정상이다 —
+ * 현재 렌더 데이터에 없는 kgid(필터로 숨김·낡은 그래프)가 차집합으로 남으며, 그것이
+ * 곧 N/M 격차의 내역이다.
+ *
+ * @param {object | null} resolved resolveQueryHighlight의 반환값
+ * @param {{nodes: Array, links: Array} | null} renderData 현재 렌더 집합
+ * @returns {object | null} 평범한 JSON(전역 대입용) 또는 null
+ */
+export function buildHighlightSnapshot(resolved, renderData) {
+  if (!resolved) return null;
+  const index = buildKgidIndex(renderData);
+  const received = resolved.received ?? {
+    layer1: { nodeKgids: [], relKgids: [] },
+    layer2: { nodeKgids: [], relKgids: [] },
+  };
+  // 2층 우선(§7.4)을 반영해 1층에서 2층 원소를 뺀다 — 화면의 실제 3상태와 같은 규칙.
+  const drawn = (kgids, map, exclude) =>
+    resolved.active ? kgids.filter((kgid) => map.has(kgid) && !exclude.has(kgid)) : [];
+  const l2Nodes = new Set(received.layer2.nodeKgids);
+  const l2Rels = new Set(received.layer2.relKgids);
+  const empty = new Set();
+
+  return {
+    schemaVersion: 1,
+    searchId: resolved.searchId,
+    question: resolved.question,
+    active: resolved.active,
+    emptyResult: Boolean(resolved.emptyResult),
+    truncated: resolved.truncated,
+    citation: resolved.citation,
+    total: resolved.total,
+    matched: resolved.matched,
+    layer1: { nodeKgids: [...received.layer1.nodeKgids], relKgids: [...received.layer1.relKgids] },
+    layer2: { nodeKgids: [...received.layer2.nodeKgids], relKgids: [...received.layer2.relKgids] },
+    rendered: {
+      layer1: {
+        nodeKgids: drawn(received.layer1.nodeKgids, index.nodes, l2Nodes),
+        relKgids: drawn(received.layer1.relKgids, index.links, l2Rels),
+      },
+      layer2: {
+        nodeKgids: drawn(received.layer2.nodeKgids, index.nodes, empty),
+        relKgids: drawn(received.layer2.relKgids, index.links, empty),
+      },
+    },
+  };
 }

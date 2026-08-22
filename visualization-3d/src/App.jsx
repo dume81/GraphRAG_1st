@@ -3,7 +3,7 @@ import { useGraphLoader } from './hooks/useGraphLoader.js';
 import { usePushChannel } from './hooks/usePushChannel.js';
 import { buildRenderData } from './lib/renderData.js';
 import { normalizeCanonicalGraph } from './lib/canonicalGraph.js';
-import { resolveQueryHighlight } from './lib/queryHighlight.js';
+import { resolveQueryHighlight, buildHighlightSnapshot } from './lib/queryHighlight.js';
 import { DataSourceCard } from './components/DataSourceCard.jsx';
 import { GraphCard } from './components/GraphCard.jsx';
 import { HighlightPanel } from './components/HighlightPanel.jsx';
@@ -187,6 +187,13 @@ function KnowledgeGraph() {
     () => (queryHighlight && renderData ? resolveQueryHighlight(queryHighlight, renderData) : null),
     [queryHighlight, renderData],
   );
+
+  // 판정 자동 대조용 읽기 전용 진단 스냅샷 (§7.9). 화면은 이 전역을 읽지 않으므로
+  // 지워도 3상태 표시는 그대로 동작한다 — 렌더링 경로에 관여하지 않는다.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.__bibliomind = buildHighlightSnapshot(resolvedHighlight, renderData);
+  }, [resolvedHighlight, renderData]);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950">
