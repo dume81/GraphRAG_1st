@@ -1,6 +1,6 @@
 // kg_status — 파이프라인·DB·연결 상태 한눈 조회 (TECH-SPEC §4.3-15).
 // 스캐폴딩 스텁: 도구 표면(이름·설명·어노테이션·요약 형식)만 정본대로 갖추고,
-// 실제 상태 수집은 슬라이스 0.5 이후 구현한다.
+// 실제 상태 수집은 ROADMAP 슬라이스 8에서 구현한다.
 
 import { buildSummary } from './_summary.js';
 
@@ -32,7 +32,8 @@ export function registerKgStatus(server) {
         tool: 'kg_status',
         status: '성공',
         lines: ['스캐폴딩 스텁 응답 — 실제 상태 수집은 로드맵 슬라이스에서 구현됩니다.'],
-        next: 'ROADMAP의 다음 슬라이스(0.5 스파이크 준비) 진행',
+        // 특정 슬라이스 이름을 박으면 진행과 함께 즉시 낡는다 — 진행 위치는 ROADMAP이 정본.
+        next: 'ROADMAP의 현재 슬라이스 진행 (이 도구의 실제 상태 수집은 슬라이스 8)',
       });
       return {
         content: [

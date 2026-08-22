@@ -4,8 +4,11 @@ import { buildSummary, toolContent } from './_summary.js';
 import { getSearch, latestSearch } from '../lib/lastSearches.js';
 import { pushToHub } from '../vizClient.js';
 
-/** 과잉 인용 경고 임계(§4.3-13 v2.2) — 1층 별칭 총수 대비 제출 비율. */
-const OVERCITE_RATIO = 0.5;
+// 인용 밀도 안내 임계(§4.3-13 v2.3) — 1층 별칭 총수 대비 제출 비율.
+// 이 신호는 "인용이 잘못됐다"가 아니라 "1층이 작아 2층 대비가 안 난다"는 화면 가독성 정보다.
+// 스파이크 21문에서 4회 전부 오탐이었으므로(1층 대부분이 실제 근거였다) 서술형으로만 쓰고,
+// 모델이 정당한 인용을 철회하도록 유도하지 않는다.
+const CITE_DENSITY_RATIO = 0.5;
 
 /**
  * 교집합 검증 — 별칭 존재성 검사(§6.5.4). 순수 함수(테스트 대상).
@@ -83,7 +86,7 @@ export function registerKgCite(server) {
 
       const verdict = verifyCitations(entry, nodeIds, relIds);
       const layer1Total = Object.keys(entry.nodes).length + Object.keys(entry.rels).length;
-      const overcite = layer1Total > 0 && verdict.submitted > layer1Total * OVERCITE_RATIO;
+      const denseCite = layer1Total > 0 && verdict.submitted > layer1Total * CITE_DENSITY_RATIO;
 
       // "현재 표시 중" = 최신 레코드(총감사 확정) — 불일치면 검증만 하고 푸시 생략(§6.5.4)
       const latest = latestSearch();
@@ -122,7 +125,7 @@ export function registerKgCite(server) {
           ? '빈 인용 제출 — "인용 없음"으로 확정(1층만 표시).'
           : `인용 ${verdict.submitted}건 중 ${verdict.accepted}건이 검색 결과에 존재${verdict.dropped.length > 0 ? `, ${verdict.dropped.length}건 탈락` : ''} — 의미 일치는 화면에서 직접 확인하세요.`,
       ];
-      if (overcite) lines.push('과잉 인용 의심 — 1층의 절반 이상을 인용해 2층의 변별력이 낮습니다.');
+      if (denseCite) lines.push(`1층의 ${layer1Total}건 중 ${verdict.submitted}건을 인용했습니다 — 2층이 1층과 거의 같아 강조 대비가 낮습니다.`);
       if (!isCurrent) lines.push('이미 새 검색으로 대체됨 — 검증만 수행하고 화면 푸시는 생략했습니다.');
       if (viewer?.note) lines.push(viewer.note);
       lines.push(verdict.accepted > 0
