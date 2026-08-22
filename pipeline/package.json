@@ -14,7 +14,9 @@
     "gray-matter": "^4.0.3",
     "neo4j-driver": "^5.28.0",
     "robots-parser": "^3.0.1",
-    "tldts": "^7.4.10"
+    "tesseract.js": "^7.0.0",
+    "tldts": "^7.4.10",
+    "unpdf": "^1.8.1"
   },
   "devDependencies": {
     "vitest": "^3.2.0"
