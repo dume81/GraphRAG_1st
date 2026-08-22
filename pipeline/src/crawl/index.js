@@ -7,6 +7,7 @@
 //   - robots.txt는 1회 받아 배치 동안 캐시. 불허 경로는 **시도 수에 세지 않고** 건너뜀 보고.
 //   - 멱등 스킵 2단: ① 요청 전 정규화 키로 스킵 ② 수신 후 최종 URL 키로 중복 문서 감지.
 
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import robotsParser from 'robots-parser';
@@ -216,7 +217,7 @@ export async function collectWeb(options) {
   const summary = {
     startUrl, registrable, batch, maxPages, crawlDelay,
     attempted: 0, collected: 0, skipped: 0, failed: 0, robotsBlocked: 0, duplicated: 0,
-    pages: [], failures: [], robotsNote,
+    pages: [], failures: [], missingFiles: [], robotsNote,
     jinaKey: apiKey ? 'header' : 'none',
   };
   let pageNo = nextPageNumber(ledger, batch);
@@ -239,6 +240,17 @@ export async function collectWeb(options) {
     if (verdict.skip) {
       summary.skipped += 1;
       summary.pages.push({ url: normalized, result: `skipped:${verdict.reason}`, file: existing?.file ?? null });
+      // **스킵된 페이지의 링크 되살리기**(§1.5 v2.5) — 요청은 여전히 보내지 않는다.
+      // 저장된 MD에서 링크를 다시 뽑아 BFS를 잇는다. 이게 없으면 재실행이 시작 페이지에서
+      // 끝나 상한에 걸려 남은 URL을 영영 이어받지 못한다(--force 전체 재수집만 남는다).
+      if (verdict.reason === 'collected' && existing?.file) {
+        const revived = await linksFromStoredMd(paths.input, existing.file);
+        if (revived === null) {
+          summary.missingFiles.push(existing.file);
+        } else {
+          for (const link of revived) enqueue(queue, queued, link, registrable);
+        }
+      }
       continue;
     }
 
@@ -326,13 +338,38 @@ export async function collectWeb(options) {
 /** 큐에 같은 등록 도메인 링크만 넣는다(중복 제거는 queued 집합). */
 function pushLinks(queue, queued, markdown, baseUrl, registrable) {
   for (const link of extractLinks(markdown, baseUrl)) {
-    const norm = safeNormalize(link);
-    if (!norm) continue;
-    if (parseDomain(norm).domain !== registrable) continue;
-    if (queued.has(norm)) continue;
-    queued.add(norm);
-    queue.push(norm);
+    enqueue(queue, queued, link, registrable);
   }
+}
+
+/** 링크 1건을 경계·중복 검사 후 큐에 넣는다. */
+function enqueue(queue, queued, link, registrable) {
+  const norm = safeNormalize(link);
+  if (!norm) return;
+  if (parseDomain(norm).domain !== registrable) return;
+  if (queued.has(norm)) return;
+  queued.add(norm);
+  queue.push(norm);
+}
+
+/**
+ * 저장된 Input MD에서 링크를 재추출한다 (§1.5 v2.5 — 네트워크 요청 없음).
+ * @param {string} inputDir
+ * @param {string} fileName
+ * @returns {Promise<string[] | null>} 링크 배열 / 파일이 없으면 null
+ */
+async function linksFromStoredMd(inputDir, fileName) {
+  let raw;
+  try {
+    raw = await fs.readFile(path.join(inputDir, fileName), 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null; // 사용자가 지웠다 — 요약에 보고한다
+    throw err;
+  }
+  const parsed = matter(raw);
+  const base = parsed.data?.url_normalized || parsed.data?.url;
+  if (!base) return [];
+  return extractLinks(parsed.content, base);
 }
 
 function safeNormalize(u) {
@@ -369,15 +406,20 @@ export function formatSummary(s) {
   if (s.jinaKey === 'none') {
     lines.push('JINA_API_KEY가 없어 무키 저율 호출로 동작했습니다 — 무료 키 발급 권장(속도·한도 개선).');
   }
-  if (s.remainingInQueue > 0) {
-    // 2026-08-22 정정: 초판은 "max_pages를 올리면 이어서 수집합니다"라고 안내했으나 **거짓이었다**.
-    // 멱등 규칙(§1.5)상 이미 수집한 페이지는 **요청 없이** 스킵되므로 그 페이지의 링크가 다시
-    // 발견되지 않고, 재실행은 시작 페이지에서 그대로 끝난다. --force는 재수집하므로 링크가
-    // 다시 발견되어 실제로 이어진다.
+  if (s.missingFiles?.length > 0) {
     lines.push(
-      `상한에 걸려 ${s.remainingInQueue}개 URL을 남겼습니다.`
-      + ' 그냥 재실행하면 이어지지 않습니다 — 수집한 페이지는 요청 없이 스킵되어 링크가 다시 발견되지 않기 때문입니다.'
-      + ' 이어받으려면 --max-pages를 올리고 --force와 함께 실행하세요.',
+      `원장은 수집됨으로 기록됐으나 파일이 없는 항목 ${s.missingFiles.length}건 — 그 페이지의 링크는 이어받지 못했습니다:`,
+    );
+    for (const f of s.missingFiles) lines.push(`  · ${f}`);
+    lines.push('  (--force로 다시 받거나, 자료 제거 명령으로 원장을 정리하세요.)');
+  }
+  if (s.remainingInQueue > 0) {
+    // 2026-08-22 v2.5: 스킵된 페이지도 저장된 MD에서 링크를 되살리므로(§1.5) **그냥 재실행해도
+    // 이어진다.** 초판은 "max_pages를 올리면 이어서 수집합니다"라고 했으나 그때는 거짓이었고,
+    // 이제는 사실이 되었다 — 안내를 사실에 맞춘 것이 아니라 **동작을 안내에 맞췄다.**
+    lines.push(
+      `상한에 걸려 ${s.remainingInQueue}개 URL을 남겼습니다 — 같은 명령을 다시 실행하면 이어서 수집합니다`
+      + '(수집한 페이지는 요청 없이 스킵되고, 저장된 MD에서 링크만 되살립니다).',
     );
   }
   return lines.join('\n');
