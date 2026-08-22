@@ -38,6 +38,16 @@ function KnowledgeGraph() {
     setSelection(null);
     setSelectedNodeType(null);
     setPropertyHighlight(null);
+    // 재빌드 배너는 **직전 그래프**에 대한 안내다(§7.7). 화면의 그래프가 교체되면 그 안내는
+    // 더 이상 지금 보고 있는 것을 설명하지 않으므로 함께 내린다.
+    // 2026-08-23 실측 사고: 재빌드(29노드) 배너가 남은 채 검수용 p05(12노드)가 표시돼
+    // **한 화면에 두 개의 노드 수가 동시에** 떠 있었다. 슬라이스 2에서 channelNotice로 한 번
+    // 고쳤던 것과 **같은 유형**이 다른 상태 변수에서 재발한 것이다.
+    // **여기(교체 지점)에 두는 이유**: graph.show 분기에만 넣으면 highlight.set의 Neo4j 자동
+    // 전환 경로에서 같은 staleness가 다시 난다(이미 Neo4j인데 "Neo4j 그래프 열기" 배너가 남음).
+    // **channelNotice는 여기 두면 안 된다** — 그 안내는 "왜 화면이 바뀌는지"를 교체 *직전*에
+    // 띄우므로, 교체 시점에 지우면 사용자가 읽기도 전에 사라진다.
+    setRefreshBanner(null);
   }, [canonical]);
 
   // 필터 변경은 유형·속성 하이라이트를 함께 해제한다 — 하이라이트 대상이 필터로
