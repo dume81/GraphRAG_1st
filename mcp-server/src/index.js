@@ -9,6 +9,7 @@ import { registerKgStatus } from './tools/kgStatus.js';
 import { registerKgSearch } from './tools/kgSearch.js';
 import { registerKgCite } from './tools/kgCite.js';
 import { registerHighlightClear } from './tools/highlightClear.js';
+import { registerKgGenerate } from './tools/kgGenerate.js';
 
 // stdout 오염 방어선 — 실수로 남은 console.log도 stderr로 우회한다.
 console.log = (...args) => console.error(...args);
@@ -27,6 +28,7 @@ loadEnv();
 
 const server = new McpServer({ name: 'bibliomind-mcp-server', version: '0.1.0' });
 registerKgStatus(server);
+registerKgGenerate(server);
 registerKgSearch(server);
 registerKgCite(server);
 registerHighlightClear(server);

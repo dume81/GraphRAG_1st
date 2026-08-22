@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./generate": "./src/generate/index.js",
+    "./crawl": "./src/crawl/index.js",
+    "./extract": "./src/extract/index.js",
+    "./inject": "./src/inject/index.js",
     "./*": "./src/*.js"
   },
   "scripts": {

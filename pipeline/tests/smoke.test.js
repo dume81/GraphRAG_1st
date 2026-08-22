@@ -13,7 +13,10 @@ describe('pipeline 스텁 표면', () => {
     }
   });
 
-  it('스텁 호출은 미구현 슬라이스 안내로 거부된다', async () => {
-    await expect(generateKg({})).rejects.toThrow(/미구현/);
+  // 2026-08-22: generateKg는 슬라이스 5-A에서 구현돼 더 이상 "미구현"을 던지지 않는다.
+  // 아직 스텁으로 남아 있는 rebuildGraph(슬라이스 7)로 대상을 옮긴다 — 이 시험의 목적은
+  // "미구현 스텁이 조용히 성공하지 않고 안내와 함께 거부되는가"이지 특정 함수가 아니다.
+  it('아직 미구현인 스텁은 슬라이스 안내와 함께 거부된다', async () => {
+    await expect(rebuildGraph({})).rejects.toThrow(/미구현/);
   });
 });
