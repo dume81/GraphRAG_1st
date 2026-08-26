@@ -1,6 +1,6 @@
 {
-  "schema_version": 2,
-  "updated_at": "2026-08-21T00:00:00+09:00",
+  "schema_version": 3,
+  "updated_at": "2026-08-26T23:35:00+09:00",
   "policy": "reuse_first_auto_extend",
   "node_labels": [
     {
@@ -194,7 +194,9 @@
     "kgid, name_key, reviewed_files, input_files는 시스템 예약 속성명이므로 어떤 노드·관계 속성에도 쓰지 않는다.",
     "판매·배포되는 소프트웨어 제품·솔루션·플랫폼·모듈은 Product로 한다. Object(물건)나 Concept(개념)로 쓰지 않는다.",
     "Concept는 제품·조직·장소·사건 어디에도 속하지 않는 추상 개념에만 쓴다.",
-    "널리 통용되는 제품 약어가 있으면 name은 약어로 하고 전체 명칭은 full_name 속성에 둔다(예: name=\"SAP GRC\", full_name=\"SAP Governance, Risk and Compliance\")."
+    "널리 통용되는 제품 약어가 있으면 name은 약어로 하고 전체 명칭은 full_name 속성에 둔다(예: name=\"SAP GRC\", full_name=\"SAP Governance, Risk and Compliance\").",
+    "현재 상태를 나타내는 속성(주소·직책·규모 등)에는 자료가 현재 값으로 제시한 값만 쓴다. 특정 시점이 붙은 값(예: '설립 당시')은 그 속성에 쓰지 않는다.",
+    "시점이 붙은 값은 버리지 않는다 — 해당 사건(Event) 노드의 속성으로 기록한다(예: 설립 당시 본점 주소 → 설립 Event의 location과 year)."
   ],
   "canonical_entities": [
     {
