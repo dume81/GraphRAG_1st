@@ -21,6 +21,9 @@ import { atomicWriteJson } from '@bibliomind/shared/atomicWrite';
 import { isoKst } from '@bibliomind/shared/datetime';
 import { acquireLock } from '../lock.js';
 import { buildCanonicalIndex, canonicalize } from './canonicalize.js';
+import {
+  buildPropertyOverrideIndex, resolvePropertyOverrides, propValueKey, isObservableProp,
+} from './propertyOverrides.js';
 
 /** 주입 배치 크기 (§4.3-8 — 필요 시 2,000까지 상향 여지). */
 export const INJECT_BATCH = 500;
@@ -45,6 +48,9 @@ const US = '\u001f'; // 이름에 등장할 수 없는 구분자 (§3.5)
 export function mergeReviewed(docs, canonicalIndex = new Map()) {
   const nodes = new Map(); // mergeKey → entry
   const rels = new Map(); // dedupeKey → entry
+  // mergeKey → 속성 → 값 키 → { value, files } — 선착에서 버려진 값 포함 전체 관측
+  // (§2.3.2 v2.10 속성 충돌 가시화. **노드 속성만** — 관계 속성의 동형 결함은 개선 큐 Q11).
+  const observations = new Map();
   let canonicalized = 0;
 
   for (const { file, doc } of docs) {
@@ -80,6 +86,19 @@ export function mergeReviewed(docs, canonicalIndex = new Map()) {
       mergeProps(entry.props, node.properties);
       entry.reviewed_files.add(file);
       entry.input_files.add(inputFile);
+
+      // 관측 기록 — mergeProps가 버린 값도 포함해야 충돌이 보인다(§2.3.2 v2.10)
+      for (const [propKey, propValue] of Object.entries(node.properties)) {
+        if (!isObservableProp(propKey)) continue;
+        let propMap = observations.get(mergeKey);
+        if (!propMap) observations.set(mergeKey, (propMap = new Map()));
+        let valueMap = propMap.get(propKey);
+        if (!valueMap) propMap.set(propKey, (valueMap = new Map()));
+        const vk = propValueKey(propValue);
+        let seen = valueMap.get(vk);
+        if (!seen) valueMap.set(vk, (seen = { value: propValue, files: new Set() }));
+        seen.files.add(file);
+      }
     }
 
     for (const rel of doc.relationships) {
@@ -111,6 +130,7 @@ export function mergeReviewed(docs, canonicalIndex = new Map()) {
     nodes: [...nodes.values()].map(finalizeEntry),
     rels: [...rels.values()].map(finalizeEntry),
     canonicalized,
+    observations,
   };
 }
 
@@ -266,7 +286,17 @@ export async function rebuildGraph(options = {}) {
         summary: `정본 엔티티 사전에 문제가 ${canon.problems.length}건 있어 재빌드를 중단했습니다 — **DB는 건드리지 않았습니다.**`,
       };
     }
+    // 속성 승자 사전(§2.3.2 v2.10) — 내부 모순이면 **주입 전에** 멈춘다. 미관측·대상 부재는
+    // 중단 사유가 아니라 미적용 보고다(반려·source_remove의 자동 재빌드를 막지 않기 위함).
+    const overrides = buildPropertyOverrideIndex(schema, canon.index);
+    if (overrides.problems.length > 0) {
+      return {
+        ok: false, reason: 'invalid_property_overrides', errors: overrides.problems,
+        summary: `속성 승자 사전(property_overrides)에 문제가 ${overrides.problems.length}건 있어 재빌드를 중단했습니다 — **DB는 건드리지 않았습니다.** data/schema.json을 수정하세요.`,
+      };
+    }
     const merged = mergeReviewed(loaded.docs, canon.index);
+    const propRes = resolvePropertyOverrides(merged, overrides.index);
     const pairs = similarNamePairs(merged.nodes);
 
     const summary = {
@@ -274,6 +304,10 @@ export async function rebuildGraph(options = {}) {
       nodes: merged.nodes.length, relationships: merged.rels.length,
       mergedNodes: countMerges(loaded.docs, merged),
       canonicalized: merged.canonicalized,
+      overridesApplied: propRes.applied.length,
+      overridesUnapplied: propRes.unapplied, // 전량 — 잘라서 숨기지 않는다(§2.3.2 v2.10)
+      propertyConflicts: propRes.conflicts.slice(0, SIMILAR_PAIR_LIMIT),
+      propertyConflictTotal: propRes.conflictTotal,
       foreignNodes: 0, deleted: 0, verified: null,
       similarPairs: pairs.slice(0, SIMILAR_PAIR_LIMIT), similarPairTotal: pairs.length,
       constraints: 0, elapsedMs: 0, tookOverStaleLock: Boolean(lock.tookOver),
@@ -340,6 +374,9 @@ export async function rebuildGraph(options = {}) {
     await recordBuild(paths.ledgerFile, {
       buildId: summary.buildId, at: isoKst(), source: 'kg_rebuild',
       counts: { nodes: summary.nodes, relationships: summary.relationships },
+      // 사전(canonical_entities·property_overrides)도 재빌드의 입력이다 — 같은 Reviewed/인데
+      // 결과가 다른 경우의 재현성 근거(§2.1.2 v2.10)
+      schemaUpdatedAt: schema.updated_at ?? null,
     });
 
     summary.elapsedMs = Date.now() - startedAt;
@@ -431,6 +468,19 @@ export function formatRebuildSummary(s) {
   if (s.deleted > 0) lines.push(`이전 세대 ${s.deleted}노드를 지우고 새로 넣었습니다(전체 재빌드).`);
   if (s.mergedNodes > 0) lines.push(`병합 ${s.mergedNodes}건 — 여러 자료에 같은 이름으로 나온 노드를 하나로 합쳤습니다.`);
   if (s.canonicalized > 0) lines.push(`정본 정규화 ${s.canonicalized}건 — 갈라진 표기를 사전에 따라 정본으로 모았습니다(§2.3.2).`);
+  if (s.overridesApplied > 0) lines.push(`속성 승자 사전 적용 ${s.overridesApplied}건 — 충돌 값을 사람이 지정한 승자로 교정했습니다(§2.3.2).`);
+  for (const u of s.overridesUnapplied ?? []) {
+    const observed = u.observed.length > 0
+      ? ` 현재 관측값: ${u.observed.map((o) => `${JSON.stringify(o.value)}(${o.files.join(', ')})`).join(' / ')}`
+      : '';
+    lines.push(`⚠ 사전 미적용 — [${u.label}] "${u.name}".${u.property}: ${u.reason}.${observed}`);
+  }
+  if (s.propertyConflictTotal > 0) {
+    lines.push(`미해결 속성 충돌 ${s.propertyConflictTotal}건(선착 값 유지 중 — 반복되면 property_overrides 등재 후보):`);
+    for (const c of s.propertyConflicts) {
+      lines.push(`  · [${c.label}] "${c.name}".${c.property}: ${c.values.map((v) => `${JSON.stringify(v.value)}(${v.files.join(', ')})`).join(' vs ')}`);
+    }
+  }
   if (s.verified && !s.verified.match) {
     lines.push(`⚠ 자기검증 불일치 — 넣으려던 ${s.nodes}·${s.relationships}, DB 실측 ${s.verified.nodes}·${s.verified.relationships}. 다시 실행하세요.`);
   }

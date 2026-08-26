@@ -58,7 +58,11 @@ export function registerKgRebuild(server) {
             lines: formatRebuildSummary(result).split('\n'),
             next: result.reason === 'locked'
               ? '다른 챗에서 재빌드가 끝난 뒤 다시 실행하세요(정상 동작입니다).'
-              : 'review_show로 해당 파일을 확인하고 review_reject로 반려하면 재생성됩니다.',
+              : ['invalid_canonical', 'invalid_property_overrides'].includes(result.reason)
+                // 사전 오류의 수리는 파일 반려가 아니라 사전 편집이다(§4.3-8 v2.10 안내 분기 —
+                // 종전에는 모든 실패가 반려 안내로 떨어져 사전 오류까지 오도했다)
+                ? 'data/schema.json의 사전 항목(canonical_entities·property_overrides)을 수정한 뒤 kg_rebuild를 다시 실행하세요 — 파일 반려 대상이 아닙니다.'
+                : 'review_show로 해당 파일을 확인하고 review_reject로 반려하면 재생성됩니다.',
           }),
           result,
         );
