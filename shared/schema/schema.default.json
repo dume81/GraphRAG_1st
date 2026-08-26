@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "updated_at": "2026-08-26T23:35:00+09:00",
+  "updated_at": "2026-08-26T23:55:00+09:00",
   "policy": "reuse_first_auto_extend",
   "node_labels": [
     {
@@ -336,9 +336,13 @@
         {
           "label": "Work",
           "name": "R-TAPs"
+        },
+        {
+          "label": "Product",
+          "name": "R-TAPs"
         }
       ],
-      "note": "같은 자체 솔루션이 3개 노드로 갈라져 있었다(Object/Object/Work)"
+      "note": "같은 자체 솔루션이 3개 노드로 갈라져 있었다(Object/Object/Work) / 2026-08-26 신 p04(스키마 v3)가 약칭 R-TAPs 산출 — Q6 재개봉분 등재"
     },
     {
       "canonical": {
@@ -349,8 +353,13 @@
         {
           "label": "Object",
           "name": "GRC K-PACK"
+        },
+        {
+          "label": "Product",
+          "name": "K-Pack"
         }
-      ]
+      ],
+      "note": "2026-08-26 신 p04(스키마 v3)가 약칭 K-Pack 산출 — Q6 재개봉분 등재"
     },
     {
       "canonical": {
@@ -361,8 +370,13 @@
         {
           "label": "Object",
           "name": "BTP R-DACs"
+        },
+        {
+          "label": "Product",
+          "name": "R-DACS"
         }
-      ]
+      ],
+      "note": "2026-08-26 신 p04(스키마 v3)가 약칭 R-DACS 산출 — Q6 재개봉분 등재"
     },
     {
       "canonical": {
