@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { getReadSession, closeDriver } from '../mcp-server/src/lib/neo4jClient.js';
+import { getReadSession, closeDriver } from '../shared/src/neo4jClient.js';
 import { nameKey } from '../shared/src/normalize.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
