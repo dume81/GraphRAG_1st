@@ -95,4 +95,10 @@ describe('findByFinalHash — 2차 dedupe (리다이렉트로 같은 문서)', (
     expect(findByFinalHash(empty(), null, 'x')).toBeNull();
     expect(findByFinalHash(empty(), '', 'x')).toBeNull();
   });
+
+  it('#16 **blocked 엔트리도 쌍둥이로 찾는다** — 새 진입 URL의 리다이렉트가 차단을 우회하면 안 된다 (v2.12)', () => {
+    const l = empty();
+    upsertEntry(l, 'entryA', { final_hash: 'ffff0000ffff0000', status: STATUS.BLOCKED, file: 'a.md' });
+    expect(findByFinalHash(l, 'ffff0000ffff0000', 'entryB')).toBe('entryA');
+  });
 });

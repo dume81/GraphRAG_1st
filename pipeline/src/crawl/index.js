@@ -276,6 +276,18 @@ export async function collectWeb(options) {
 
     // ── 2차 dedupe: 다른 진입 URL이 리다이렉트로 같은 문서에 도달 ──
     const twin = findByFinalHash(ledger, finalHash, key);
+    // 쌍둥이가 **차단분**이면 저장하지 않고 이 키도 차단으로 전파한다(v2.12 —
+    // source_remove의 영구 차단을 새 진입 URL이 우회하면 안 된다. blocked > force).
+    if (twin && ledger.sources[twin].status === STATUS.BLOCKED) {
+      upsertEntry(ledger, key, {
+        kind: 'web', source: normalized, final_url: finalNormalized, final_hash: finalHash,
+        status: STATUS.BLOCKED, blocked_at: ledger.sources[twin].blocked_at ?? stampedAt,
+        attempts: (existing?.attempts ?? 0) + 1, last_attempt_at: stampedAt,
+      });
+      summary.skipped += 1;
+      summary.pages.push({ url: normalized, result: 'skipped', reason: 'blocked' });
+      continue;
+    }
     if (twin && !force) {
       const t = ledger.sources[twin];
       upsertEntry(ledger, key, {

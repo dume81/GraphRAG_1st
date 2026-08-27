@@ -53,3 +53,28 @@ export async function pushToHub(apiPath, payload) {
     clearTimeout(timer);
   }
 }
+
+/**
+ * 허브 상태 조회 — GET /api/health (v2.12, kg_status 전용). 무-throw 계약은 push와 동일.
+ * pushToHub를 재사용하지 않는 이유: 푸시는 뷰어 화면에 부수효과를 만든다 — 조회는 조회여야 한다.
+ * @returns {Promise<{ hubUp: boolean, connected: number, note: string | null }>}
+ */
+export async function getHubHealth() {
+  loadEnv();
+  const base = process.env.VIZ_SERVER_URL || 'http://127.0.0.1:8787';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PUSH_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${base}/api/health`, { signal: controller.signal });
+    if (res.status === 404) {
+      return { hubUp: true, connected: 0, note: '허브는 응답했지만 /api/health 경로가 없습니다 — 옛 시각화 서버가 떠 있습니다. npm run dev:all을 재기동하세요.' };
+    }
+    if (!res.ok) return { hubUp: true, connected: 0, note: `허브 응답 오류(HTTP ${res.status})` };
+    const body = await res.json().catch(() => ({}));
+    return { hubUp: true, connected: Number(body.connected ?? 0), note: null };
+  } catch {
+    return { hubUp: false, connected: 0, note: '시각화 서버가 꺼져 있습니다 — npm run dev:all 실행 후 크롬에서 http://localhost:5173 을 여세요.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}

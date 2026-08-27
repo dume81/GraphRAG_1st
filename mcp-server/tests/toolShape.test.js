@@ -18,8 +18,14 @@ const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-toolshape-'));
 process.env.KG_DATA_DIR = ROOT;
 // 개발 허브(8787)를 건드리지 않는다 — 시험이 이사님 화면의 하이라이트를 지우면 안 된다.
 process.env.VIZ_SERVER_URL = 'http://127.0.0.1:59099';
+// **실 Aura 차단**(v2.12) — kg_status는 인자가 없어 "없는 것을 가리키는 인자"로 조기 탈출을
+// 만들 수 없다. 빈 URI는 unconfigured 분기로 즉시 반환되며, 그 분기 자체가 §4.3-15의
+// 정상 산출(연결 상태 보고)이다. loadEnv는 기설정 키를 덮지 않는다.
+process.env.NEO4J_URI = '';
 
 const { registerKgStatus } = await import('../src/tools/kgStatus.js');
+const { registerSourceRemove } = await import('../src/tools/sourceRemove.js');
+const { registerSchemaTools } = await import('../src/tools/schema.js');
 const { registerKgGenerate } = await import('../src/tools/kgGenerate.js');
 const { registerReviewTools } = await import('../src/tools/review.js');
 const { registerKgSearch } = await import('../src/tools/kgSearch.js');
@@ -54,6 +60,10 @@ const SAFE_ARGS = {
   // 잠금 분기는 DB에 손대기 전에 반환하므로 이 시험이 실제 Aura를 지우는 사고가 원천 차단된다.
   // 성공 분기는 여기서 덮을 수 없다(실 DB가 필요하다) — `npm run rebuild:e2e`가 그 몫이다.
   kg_rebuild: {},
+  // 격리 폴더에 대상이 없다 — removed 0건의 멱등 성공 경로(원장·파일 무접촉).
+  source_remove: { target: 'no_such_p01.md', mode: 'recollect_ok' },
+  schema_get: {},
+  schema_update: {}, // 인자 없음 = 실변경 0 = "변경 없음" 정상 반환(버전 불변)
 };
 
 let server;
@@ -75,15 +85,18 @@ beforeAll(async () => {
   registerKgCite(server);
   registerHighlightClear(server);
   registerKgRebuild(server);
+  registerSourceRemove(server);
+  registerSchemaTools(server);
 });
 
 afterAll(() => { fs.rmSync(ROOT, { recursive: true, force: true }); });
 
 describe('도구 등록 표면', () => {
-  it('#1 index.js가 등록하는 10종이 전부 있다', () => {
+  it('#1 index.js가 등록하는 13종이 전부 있다 (슬라이스 8 — 부속·스키마 도구 합류)', () => {
     expect([...server.tools.keys()].sort()).toEqual([
       'highlight_clear', 'kg_cite', 'kg_generate', 'kg_rebuild', 'kg_search', 'kg_status',
       'review_approve', 'review_list', 'review_reject', 'review_show',
+      'schema_get', 'schema_update', 'source_remove',
     ]);
   });
 
@@ -98,9 +111,16 @@ describe('도구 등록 표면', () => {
   });
 
   it('#3 인자 없는 도구는 inputSchema를 선언하지 않는다 (저장소 철칙)', () => {
-    for (const name of ['kg_status', 'review_list', 'highlight_clear', 'kg_rebuild']) {
+    for (const name of ['kg_status', 'review_list', 'highlight_clear', 'kg_rebuild', 'schema_get']) {
       expect(server.tools.get(name).definition.inputSchema, name).toBeUndefined();
     }
+  });
+
+  it('#3-b 파괴적 도구의 어노테이션 정직 선언 — source_remove·schema_update는 destructive다 (v2.12)', () => {
+    expect(server.tools.get('source_remove').definition.annotations.destructiveHint).toBe(true);
+    // SDK 1차 출처: destructiveHint false = "additive-only". remove·set_instructions는 additive가 아니다.
+    expect(server.tools.get('schema_update').definition.annotations.destructiveHint).toBe(true);
+    expect(server.tools.get('schema_get').definition.annotations.readOnlyHint).toBe(true);
   });
 });
 

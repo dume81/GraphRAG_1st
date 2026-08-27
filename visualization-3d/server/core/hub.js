@@ -77,5 +77,14 @@ export function createHub() {
       const connected = subscribers.size;
       return { ok: true, hubUp: true, connected, delivered: connected > 0 };
     },
+
+    /**
+     * 현재 SSE 구독 수 — GET /api/health(v2.12) 전용의 부수효과 없는 조회.
+     * publish가 반환하는 connected와 같은 사실의 단일 구현(별도 계수 변수 금지 — 드리프트 방지).
+     * @returns {number}
+     */
+    connectedCount() {
+      return subscribers.size;
+    },
   };
 }

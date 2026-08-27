@@ -63,6 +63,15 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // 허브 상태 조회 (v2.12 — kg_status 전용, 로컬 허브 전용 라우트). 본문 수신 블록을 타지
+  // 않는 조기 반환이어야 한다 — ROUTE_BODY_LIMITS 미등재 라우트가 아래 블록에 합류하면
+  // `received > undefined`가 항상 false라 무제한 버퍼링이 된다.
+  if (url.pathname === '/api/health' && req.method === 'GET') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, connected: hub.connectedCount() }));
+    return;
+  }
+
   const isHubRoute = Object.prototype.hasOwnProperty.call(ROUTE_MESSAGE_TYPES, url.pathname);
   if (url.pathname !== '/api/graph' && !isHubRoute) {
     res.writeHead(404, { 'Content-Type': 'application/json' });

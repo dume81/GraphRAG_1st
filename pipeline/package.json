@@ -9,6 +9,9 @@
     "./crawl": "./src/crawl/index.js",
     "./extract": "./src/extract/index.js",
     "./inject": "./src/inject/index.js",
+    "./remove": "./src/remove/index.js",
+    "./schema": "./src/schema/index.js",
+    "./status": "./src/status/index.js",
     "./*": "./src/*.js"
   },
   "scripts": {

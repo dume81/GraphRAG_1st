@@ -70,6 +70,12 @@ try {
   check(JSON.stringify(received) === JSON.stringify(['graph.show', 'highlight.set', 'graph.refresh']),
     'SSE 중계 — 3건이 순서대로 도착', `수신: ${JSON.stringify(received)}`);
 
+  // ── 상태 조회 (v2.12 — kg_status의 허브 확인 경로) ──
+  const health = await fetch(`${BASE}/api/health`);
+  const healthBody = await health.json().catch(() => null);
+  check(health.status === 200 && healthBody?.ok === true && healthBody?.connected === 1,
+    'GET /api/health — ok + SSE 구독 수 보고', JSON.stringify(healthBody));
+
   // ── 라우트↔type 교차 거부 ──
   const wrong = await post('/api/refresh', { type: 'highlight.set', ts: ts(4) });
   check(wrong.status >= 400, '라우트에 맞지 않는 type 거부', `HTTP ${wrong.status}`);

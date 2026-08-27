@@ -152,3 +152,17 @@ describe('표시 라벨 — RKEntity 제외 (§2.3.1, 슬라이스 1)', () => {
     expect(mapNode({ elementId: 'x', labels: ['Person', 'Actor'], properties: {} }).label).toBe('Person');
   });
 });
+
+describe('connectedCount — 상태 조회 전용 계수 (v2.12 /api/health)', () => {
+  it('구독·해제를 부수효과 없이 집계한다 — publish의 connected와 같은 사실의 단일 구현', () => {
+    const hub = createHub();
+    expect(hub.connectedCount()).toBe(0);
+    const un1 = hub.subscribe(() => {});
+    const un2 = hub.subscribe(() => {});
+    expect(hub.connectedCount()).toBe(2);
+    un1();
+    expect(hub.connectedCount()).toBe(1);
+    un2();
+    expect(hub.connectedCount()).toBe(0);
+  });
+});

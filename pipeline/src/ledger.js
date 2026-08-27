@@ -142,6 +142,8 @@ export function shouldSkip(entry, { force = false } = {}) {
 /**
  * **2차 dedupe — 수집 응답의 최종 URL로 부른다**(§1.5 멱등 스킵 2단의 ②).
  * 다른 진입 URL이 리다이렉트로 같은 문서에 도달한 경우를 잡는다.
+ * **blocked 엔트리도 대조한다**(v2.12 — source_remove의 차단을 새 진입 URL의 리다이렉트가
+ * 우회하면 "영구 차단"이 거짓이 된다). failed는 여전히 제외 — 파일이 없어 쌍둥이가 아니다.
  * @param {{sources: object}} ledger
  * @param {string} finalHash
  * @param {string} selfKey 자기 자신은 제외한다
@@ -151,7 +153,8 @@ export function findByFinalHash(ledger, finalHash, selfKey) {
   if (!finalHash) return null;
   for (const [key, entry] of Object.entries(ledger.sources)) {
     if (key === selfKey) continue;
-    if (entry.final_hash === finalHash && entry.status === STATUS.COLLECTED) return key;
+    if (entry.final_hash === finalHash
+      && (entry.status === STATUS.COLLECTED || entry.status === STATUS.BLOCKED)) return key;
   }
   return null;
 }
