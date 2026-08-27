@@ -122,6 +122,9 @@ try {
     review_approve: { file: 'no_such_p01.kg.json' },
     review_reject: { file: 'no_such_p01.kg.json' },
     kg_search: { keywords: [] }, kg_cite: {}, highlight_clear: {},
+    // 수집 2종(슬라이스 8.5) — 파싱·절대경로 검증이 네트워크·파일시스템 접촉 전에 거부한다.
+    collect_web: { url: 'not-a-url' },
+    collect_docs: { path: 'no_such_doc.pdf' },
   };
   const rpcErrors = [];
   for (const name of names) {

@@ -32,6 +32,8 @@ const { registerKgSearch } = await import('../src/tools/kgSearch.js');
 const { registerKgCite } = await import('../src/tools/kgCite.js');
 const { registerHighlightClear } = await import('../src/tools/highlightClear.js');
 const { registerKgRebuild } = await import('../src/tools/kgRebuild.js');
+const { registerCollectWeb } = await import('../src/tools/collectWeb.js');
+const { registerCollectDocs } = await import('../src/tools/collectDocs.js');
 
 function fakeServer() {
   const tools = new Map();
@@ -44,6 +46,11 @@ function fakeServer() {
  */
 const SAFE_ARGS = {
   kg_status: {},
+  // URL 파싱이 원장·네트워크 접촉 **전에** 실패한다 — robots.txt 요청조차 나가지 않는다.
+  collect_web: { url: 'not-a-url' },
+  // 상대경로는 절대경로 강제(§4.3-2 v2.13)가 파일시스템 접촉 **전에** 거부한다 —
+  // 테스트 프로세스의 cwd 상태와 무관하게 결정적이다.
+  collect_docs: { path: 'no_such_doc.pdf' },
   // **정상 경로**를 지나게 한다. 격리 폴더에 schema.json은 있고 Input/은 비어 있으므로
   // generateKg가 "대상 0건"으로 정상 반환한다 — 엔진 호출 0회.
   // (초판은 schema.json을 안 깔아 catch 분기만 지났고, 그래서 고의 회귀가 살아남았다.
@@ -79,6 +86,8 @@ beforeAll(async () => {
 
   server = fakeServer();
   registerKgStatus(server);
+  registerCollectWeb(server);
+  registerCollectDocs(server);
   registerKgGenerate(server);
   registerReviewTools(server);
   registerKgSearch(server);
@@ -92,8 +101,9 @@ beforeAll(async () => {
 afterAll(() => { fs.rmSync(ROOT, { recursive: true, force: true }); });
 
 describe('도구 등록 표면', () => {
-  it('#1 index.js가 등록하는 13종이 전부 있다 (슬라이스 8 — 부속·스키마 도구 합류)', () => {
+  it('#1 index.js가 등록하는 15종이 전부 있다 (슬라이스 8.5 — 수집 도구 합류로 설계 15종 완성)', () => {
     expect([...server.tools.keys()].sort()).toEqual([
+      'collect_docs', 'collect_web',
       'highlight_clear', 'kg_cite', 'kg_generate', 'kg_rebuild', 'kg_search', 'kg_status',
       'review_approve', 'review_list', 'review_reject', 'review_show',
       'schema_get', 'schema_update', 'source_remove',
@@ -113,6 +123,17 @@ describe('도구 등록 표면', () => {
   it('#3 인자 없는 도구는 inputSchema를 선언하지 않는다 (저장소 철칙)', () => {
     for (const name of ['kg_status', 'review_list', 'highlight_clear', 'kg_rebuild', 'schema_get']) {
       expect(server.tools.get(name).definition.inputSchema, name).toBeUndefined();
+    }
+  });
+
+  it('#3-c 수집 도구 어노테이션 정직 — collect_web만 openWorld, collect_docs는 로컬 전용(§1.5)', () => {
+    expect(server.tools.get('collect_web').definition.annotations.openWorldHint).toBe(true);
+    expect(server.tools.get('collect_docs').definition.annotations.openWorldHint).toBe(false);
+    for (const name of ['collect_web', 'collect_docs']) {
+      const a = server.tools.get(name).definition.annotations;
+      expect(a.readOnlyHint, name).toBe(false); // Input/·원장을 쓴다
+      expect(a.destructiveHint, name).toBe(false); // 수집은 추가 전용 — 제거는 source_remove의 몫
+      expect(a.idempotentHint, name).toBe(true); // 재실행 = 기수집 스킵·이어서 수집(§2.4.4)
     }
   });
 

@@ -14,6 +14,8 @@ import { registerReviewTools } from './tools/review.js';
 import { registerKgRebuild } from './tools/kgRebuild.js';
 import { registerSourceRemove } from './tools/sourceRemove.js';
 import { registerSchemaTools } from './tools/schema.js';
+import { registerCollectWeb } from './tools/collectWeb.js';
+import { registerCollectDocs } from './tools/collectDocs.js';
 
 // stdout 오염 방어선 — 실수로 남은 console.log도 stderr로 우회한다.
 console.log = (...args) => console.error(...args);
@@ -32,6 +34,8 @@ loadEnv();
 
 const server = new McpServer({ name: 'bibliomind-mcp-server', version: '0.1.0' });
 registerKgStatus(server);
+registerCollectWeb(server); // §4.2 파이프라인 순서(S1→S2→S3)대로 등록한다
+registerCollectDocs(server);
 registerKgGenerate(server);
 registerReviewTools(server);
 registerKgRebuild(server);
@@ -40,7 +44,7 @@ registerKgCite(server);
 registerHighlightClear(server);
 registerSourceRemove(server);
 registerSchemaTools(server);
-// 잔여 2종(collect_web·collect_docs)은 귀속 슬라이스 결정 대기 — ROADMAP D4 (한 파일 = 한 도구 도메인).
+// 설계 15종 전부 등록 완료 — D4는 슬라이스 8.5로 해소(2026-08-27 오너 A안).
 
 async function main() {
   const transport = new StdioServerTransport();

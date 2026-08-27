@@ -189,6 +189,76 @@ export async function collectDocs(options) {
   };
 }
 
+/**
+ * S2 배치 진입점 — `path`가 파일이면 1건, 폴더면 지원 확장자 전부를 이름순으로 추출한다
+ * (§4.3-2: "PDF/이미지 파일 또는 폴더"). 한 파일의 실패가 배치를 죽이지 않는다 — 실패
+ * 항목으로 남기고 계속한다(실패 보고 원칙: 성공/저품질/실패 목록 반환).
+ * @param {object} options
+ * @param {string} options.path 파일 또는 폴더 경로
+ * @param {boolean} [options.force]
+ * @param {Date} [options.now]
+ * @param {Function} [options.extractOne] 주입용(기본 collectDocs)
+ * @returns {Promise<{target: string, kind: 'file'|'dir', results: object[], unsupported: string[], counts: object}>}
+ */
+export async function collectDocsBatch(options) {
+  const { path: targetPath, force = false, now = new Date(), extractOne = collectDocs } = options ?? {};
+  if (typeof targetPath !== 'string' || targetPath.trim() === '') {
+    throw new Error('path가 필요합니다 (예: C:\\자료\\보고서.pdf 또는 C:\\자료 폴더).');
+  }
+  // MCP 서버의 cwd는 클라이언트 스폰 위치라 예측 불가 — 상대경로를 조용히 해석하지 않는다(§4.3-2 v2.13).
+  if (!path.isAbsolute(targetPath.trim())) {
+    throw new Error(`절대경로가 필요합니다: ${targetPath} (예: C:\\자료\\보고서.pdf)`);
+  }
+  const abs = path.resolve(targetPath);
+  let stat;
+  try {
+    stat = await fs.stat(abs);
+  } catch (err) {
+    if (err.code === 'ENOENT') throw new Error(`경로가 없습니다: ${abs}`);
+    throw err;
+  }
+
+  let files;
+  let unsupported = [];
+  let kind;
+  if (stat.isFile()) {
+    kind = 'file';
+    files = [abs];
+  } else {
+    kind = 'dir';
+    // 파일만 대상 — 지원 확장자로 위장한 폴더(EISDIR)와 하위 폴더를 목록에서부터 배제한다(v2.13).
+    const names = (await fs.readdir(abs, { withFileTypes: true }))
+      .filter((e) => e.isFile()).map((e) => e.name).sort();
+    unsupported = names.filter((n) => !sourceTypeOf(n));
+    files = names.filter((n) => sourceTypeOf(n)).map((n) => path.join(abs, n));
+    if (files.length === 0) {
+      throw new Error(
+        `폴더에 지원 파일이 없습니다: ${abs}`
+        + ` — PDF는 ${[...PDF_EXT].join('·')}, 이미지는 ${[...IMAGE_EXT].join('·')}만 처리합니다.`,
+      );
+    }
+  }
+
+  const results = [];
+  for (const file of files) {
+    try {
+      results.push(await extractOne({ path: file, force, now }));
+    } catch (err) {
+      results.push({ file, kind: sourceTypeOf(file), failed: true, error: err.message, outFile: null, quality: null, chars: 0 });
+    }
+  }
+
+  const counts = {
+    total: results.length,
+    extracted: results.filter((r) => !r.skipped && !r.failed).length,
+    skipped: results.filter((r) => r.skipped).length,
+    low: results.filter((r) => r.quality === 'low').length,
+    empty: results.filter((r) => r.quality === 'empty').length,
+    failed: results.filter((r) => r.failed).length,
+  };
+  return { target: abs, kind, results, unsupported, counts };
+}
+
 /** 결과 요약을 사람이 읽는 여러 줄 텍스트로. */
 export function formatExtractSummary(r) {
   if (r.skipped) {
