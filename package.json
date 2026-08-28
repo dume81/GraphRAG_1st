@@ -20,7 +20,7 @@
     "mcp:inspect": "npx -y @modelcontextprotocol/inspector node mcp-server/src/index.js",
     "mcp:smoke": "npx -y @modelcontextprotocol/inspector --cli node mcp-server/src/index.js --method tools/list",
     "lint": "eslint shared pipeline mcp-server scripts && npm run lint -w visualization-3d",
-    "test": "npm test --workspaces --if-present",
+    "test": "npm test --workspaces --if-present && node --test \"scripts/**/*.test.js\"",
     "hub:e2e": "node scripts/hub-e2e.js",
     "review:e2e": "node scripts/review-e2e.js",
     "rebuild:e2e": "node scripts/rebuild-e2e.js"

@@ -13,14 +13,16 @@ import { readFileSync, readdirSync, existsSync, writeFileSync, mkdirSync } from 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
+import { claudeProjectDirName } from './lib/claude-project-dir.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 
-// 판정 창(Claude Code, GraphRAG_1st 루트)의 대화 기록 위치 — measure-latency.mjs와 같은 규약.
+// 판정 창(Claude Code, GraphRAG_1st 루트)의 대화 기록 위치. 폴더명은 현재 저장소 경로에서
+// 동적으로 산출한다 — PC별 경로를 하드코딩하면 타 PC에서 조용히 빈 결과가 된다(2026-08-27 감사).
 const PROJECT_DIRS = [
-  'C--Users-DUME-Desktop-Claude-Code-Workspace-GraphRAG-1st',
-  'C--Users-DUME-Desktop-Claude-Code-Workspace-GraphRAG-1st-mcp-server',
+  claudeProjectDirName(REPO),
+  claudeProjectDirName(path.join(REPO, 'mcp-server')),
 ];
 const ROOT = path.join(homedir(), '.claude', 'projects');
 
